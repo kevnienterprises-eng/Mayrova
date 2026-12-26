@@ -1,0 +1,120 @@
+{
+  "events": [
+    {
+      "id": "evt-1798302709619-c392ea",
+      "type": "pdf_download",
+      "sessionId": "anon-7139940b84db",
+      "path": "#/catalogs",
+      "label": "gym-fitness-wear",
+      "country": "Global / Unknown",
+      "timestamp": "2026-12-26T16:31:49.619Z",
+      "epochMs": 1798302709619
+    },
+    {
+      "id": "evt-1798302709822-867b52",
+      "type": "pdf_download",
+      "sessionId": "anon-164bae44fe70",
+      "path": "#/catalogs",
+      "label": "master",
+      "country": "Global / Unknown",
+      "timestamp": "2026-12-26T16:31:49.822Z",
+      "epochMs": 1798302709822
+    }
+  ],
+  "sessions": {
+    "anon-7139940b84db": {
+      "sessionId": "anon-7139940b84db",
+      "firstSeenMs": 1798302709619,
+      "lastSeenMs": 1798302709619,
+      "lastPath": "#/catalogs",
+      "country": "Global / Unknown",
+      "inStudio": false
+    },
+    "anon-164bae44fe70": {
+      "sessionId": "anon-164bae44fe70",
+      "firstSeenMs": 1798302709822,
+      "lastSeenMs": 1798302709822,
+      "lastPath": "#/catalogs",
+      "country": "Global / Unknown",
+      "inStudio": false
+    }
+  },
+  "inquiries": [],
+  "savedDesigns": [],
+  "settings": {
+    "contact": {
+      "whatsappLink": "https://wa.me/923079444770",
+      "emailAddress": "mayrovaindustries@gmail.com",
+      "alibabaUrl": "https://pk1576892273kheq.trustpass.alibaba.com/",
+      "websiteUrl": "",
+      "phoneDisplay": "+92 307 9444770"
+    },
+    "watermark": {
+      "enabled": true,
+      "primaryText": "MAYROVA INDUSTRIES",
+      "secondaryText": "© MAYROVA INDUSTRIES – ALL RIGHTS RESERVED",
+      "opacity": 0.085,
+      "angle": 34,
+      "fontSize": 26,
+      "repeatPattern": "triple-row",
+      "footerText": "© MAYROVA INDUSTRIES | OFFICIAL PRODUCT CATALOG | ALL RIGHTS RESERVED | SIALKOT, PAKISTAN",
+      "disableTextCopy": true,
+      "disableContentExtraction": true,
+      "applyOwnerPassword": true
+    },
+    "trade": {
+      "requireCompanyName": true,
+      "requireWhatsappNumber": false,
+      "requireDestinationCountry": true,
+      "enableReferenceUploads": true,
+      "inquiryRoutingNote": "All inquiries route directly to mayrovaindustries@gmail.com and +92 307 9444770.",
+      "shippingSummary": "Air freight, sea freight, and express courier dispatch arranged from Sialkot, Pakistan.",
+      "ddpAvailabilityText": "DDP (Delivered Duty Paid) options available on eligible international routes depending on destination country and order volume."
+    },
+    "categoryControls": [
+      {
+        "slug": "sportswear",
+        "enabled": true,
+        "sortOrder": 0
+      },
+      {
+        "slug": "streetwear",
+        "enabled": true,
+        "sortOrder": 1
+      },
+      {
+        "slug": "casual-wear",
+        "enabled": true,
+        "sortOrder": 2
+      },
+      {
+        "slug": "equestrian-wear",
+        "enabled": true,
+        "sortOrder": 3
+      },
+      {
+        "slug": "workwear",
+        "enabled": true,
+        "sortOrder": 4
+      },
+      {
+        "slug": "mma-wear",
+        "enabled": true,
+        "sortOrder": 5
+      },
+      {
+        "slug": "uniform-wear",
+        "enabled": true,
+        "sortOrder": 6
+      },
+      {
+        "slug": "gym-fitness-wear",
+        "enabled": true,
+        "sortOrder": 7
+      }
+    ],
+    "productOverrides": [],
+    "deletedProductIds": [],
+    "customPdfs": {}
+  }
+}

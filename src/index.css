@@ -1,0 +1,118 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Archivo", "Helvetica Neue", Arial, sans-serif;
+  --font-sans: "Plus Jakarta Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-ink: #000000;
+  --color-paper: #ffffff;
+  --color-surface: #f2f2f2;
+  --color-charcoal: #333333;
+  --color-hairline: #e2e2e2;
+  --color-hairline-dark: #262626;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+    background-color: #ffffff;
+    color: #000000;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+/* Smooth 3D flipbook stage */
+.flipbook-stage {
+  perspective: 2200px;
+}
+
+.flipbook-spread {
+  transform-style: preserve-3d;
+  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.35s ease;
+}
+
+.flipbook-leaf-enter-next {
+  animation: leafTurnNext 0.48s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.flipbook-leaf-enter-prev {
+  animation: leafTurnPrev 0.48s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes leafTurnNext {
+  0% {
+    opacity: 0.35;
+    transform: perspective(1800px) rotateY(-12deg) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1800px) rotateY(0deg) scale(1);
+  }
+}
+
+@keyframes leafTurnPrev {
+  0% {
+    opacity: 0.35;
+    transform: perspective(1800px) rotateY(12deg) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1800px) rotateY(0deg) scale(1);
+  }
+}
+
+@keyframes pageFade {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.view-enter {
+  animation: pageFade 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flipbook-spread,
+  .flipbook-leaf-enter-next,
+  .flipbook-leaf-enter-prev,
+  .view-enter {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Subtle editorial paper grain for flipbook sheets */
+.sheet-shadow {
+  box-shadow:
+    0 18px 40px -18px rgba(0, 0, 0, 0.22),
+    0 2px 6px rgba(0, 0, 0, 0.06);
+}
+
+.spine-shadow-left {
+  background: linear-gradient(to left, rgba(0, 0, 0, 0.12) 0%, rgba(0, 0, 0, 0.03) 14%, transparent 32%);
+}
+
+.spine-shadow-right {
+  background: linear-gradient(to right, rgba(0, 0, 0, 0.12) 0%, rgba(0, 0, 0, 0.03) 14%, transparent 32%);
+}

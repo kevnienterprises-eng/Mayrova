@@ -1,0 +1,8 @@
+{
+  "name": "Mayrova Industries",
+  "description": "Premium B2B custom apparel manufacturing digital catalog, interactive flipbook, and downloadable PDF specification library for Mayrova Industries, Sialkot, Pakistan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
