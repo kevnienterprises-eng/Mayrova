@@ -84,8 +84,17 @@ function routeToHash(route: AppRoute): string {
   }
 }
 
+function getInitialRoute(): AppRoute {
+  if (!window.location.hash && window.location.pathname.startsWith('/admin')) {
+    const parts = window.location.pathname.replace(/^\/+/, '').split('/');
+    const sub = parts[1] && parts[1] !== 'dashboard' ? parts[1] : 'overview';
+    return { view: 'admin', section: sub };
+  }
+  return parseHashRoute(window.location.hash);
+}
+
 export default function App() {
-  const [route, setRoute] = useState<AppRoute>(() => parseHashRoute(window.location.hash));
+  const [route, setRoute] = useState<AppRoute>(() => getInitialRoute());
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [contact, setContact] = useState<ContactConfig>(() => {
     try {

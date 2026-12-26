@@ -163,9 +163,23 @@ export const AdminCatalogAndPdfPanel: React.FC<AdminCatalogAndPdfPanelProps> = (
     if (!file || !editingProduct) return;
     try {
       const res = await readValidatedImageFile(file, false);
+      let storedUrl = res.dataUrl;
+      try {
+        const uploadRes = await fetch('/api/admin/media-upload', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filename: file.name, dataUrl: res.dataUrl }),
+        });
+        if (uploadRes.ok) {
+          const uploaded = (await uploadRes.json()) as { url?: string };
+          if (uploaded.url) storedUrl = uploaded.url;
+        }
+      } catch {
+        // Fallback to inline dataUrl when running without media upload route
+      }
       setEditingProduct({
         ...editingProduct,
-        customImages: { ...(editingProduct.customImages ?? {}), [slot]: res.dataUrl },
+        customImages: { ...(editingProduct.customImages ?? {}), [slot]: storedUrl },
       });
       onToast(`Uploaded ${slot.replace('Url', '')} image.`);
     } catch (err) {

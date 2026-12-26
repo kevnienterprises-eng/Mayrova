@@ -1,0 +1,31 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "mayrova-industries",
+  "main": "worker/index.ts",
+  "compatibility_date": "2025-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "mayrova-db",
+      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
+      "migrations_dir": "migrations"
+    }
+  ]
+  // Optional R2 bucket for large PDF uploads (up to 8 MB) and product images (up to 6 MB).
+  // Note: Cloudflare typically asks for a payment method on file to enable R2 even on its
+  // free 10 GB/month tier. Leave this commented out to deploy with NO credit card—small
+  // uploads (<= 900 KB) automatically fall back to D1.
+  // "r2_buckets": [
+  //   {
+  //     "binding": "R2_BUCKET",
+  //     "bucket_name": "mayrova-media"
+  //   }
+  // ]
+}

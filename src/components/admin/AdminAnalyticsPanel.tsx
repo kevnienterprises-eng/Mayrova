@@ -26,6 +26,8 @@ import {
 } from 'recharts';
 import { AnalyticsOverviewResponse } from '../../types/admin';
 import { SavedDesignRecord } from '../../types/studio';
+import { PANEL_LABELS } from '../../data/studioLibrary';
+import { downloadSavedDesignTechPack } from '../../utils/techPackPdf';
 
 interface AdminAnalyticsPanelProps {
   mode: 'overview' | 'studio';
@@ -228,17 +230,32 @@ export const AdminAnalyticsPanel: React.FC<AdminAnalyticsPanelProps> = ({
                           <span className="text-[10px] text-[#666666]">{d.savedAt}</span>
                         </div>
                         <div className="font-display text-sm font-bold text-black">
-                          {d.productName}
+                          {d.subCategoryName || d.productName}
                         </div>
+                        {d.subCategoryName && d.subCategoryName !== d.productName && (
+                          <div className="text-[11px] text-[#666666]">{d.productName}</div>
+                        )}
                         <div className="text-[#444444]">
                           {d.fabricName} · {d.gsm} GSM
+                          {d.patternName ? ` · ${d.patternName}` : ''}
                         </div>
-                        <div className="flex items-center gap-2 text-[#444444]">
-                          <span
-                            className="inline-block h-3 w-3 border border-black/25"
-                            style={{ backgroundColor: d.bodyColorHex }}
-                          />
-                          <span>{d.bodyColorName}</span>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[#444444]">
+                          {d.panels ? (
+                            PANEL_LABELS.filter((p) => d.panels?.[p.key]).map((p) => (
+                              <span
+                                key={p.key}
+                                title={`${p.label}: ${d.panels?.[p.key]}`}
+                                className="inline-block h-3 w-3 border border-black/25"
+                                style={{ backgroundColor: d.panels?.[p.key] }}
+                              />
+                            ))
+                          ) : (
+                            <span
+                              className="inline-block h-3 w-3 border border-black/25"
+                              style={{ backgroundColor: d.bodyColorHex }}
+                            />
+                          )}
+                          <span className="ml-1">{d.bodyColorName}</span>
                           <span>·</span>
                           <span>{d.logoPlacementLabel}</span>
                         </div>
@@ -258,11 +275,20 @@ export const AdminAnalyticsPanel: React.FC<AdminAnalyticsPanelProps> = ({
                           <Eye className="h-3 w-3" />
                           Inspect
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => void downloadSavedDesignTechPack(d)}
+                          className="inline-flex h-8 cursor-pointer items-center justify-center gap-1 border border-black bg-black px-2.5 text-[10px] font-semibold text-white uppercase hover:bg-[#333333]"
+                          aria-label="Download Tech Pack PDF"
+                        >
+                          <FileText className="h-3 w-3" />
+                          Tech Pack
+                        </button>
                         {d.previewDataUrl && (
                           <button
                             type="button"
                             onClick={() => downloadMockup(d)}
-                            className="inline-flex h-8 cursor-pointer items-center justify-center gap-1 border border-black/30 px-2.5 text-[10px] font-semibold uppercase hover:border-black"
+                            className="inline-flex h-8 cursor-pointer items-center justify-center gap-1 border border-black/30 px-2 text-[10px] font-semibold uppercase hover:border-black"
                             aria-label="Download mockup PNG"
                           >
                             <Download className="h-3 w-3" />
@@ -307,12 +333,56 @@ export const AdminAnalyticsPanel: React.FC<AdminAnalyticsPanelProps> = ({
               )}
               <dl className="mt-4 grid gap-3 text-xs sm:grid-cols-2">
                 <div><dt className="text-[#666666]">Category</dt><dd className="font-semibold">{selectedDesign.categoryName}</dd></div>
+                <div><dt className="text-[#666666]">Sub-Category</dt><dd className="font-semibold">{selectedDesign.subCategoryName || selectedDesign.productName}</dd></div>
                 <div><dt className="text-[#666666]">Fabric &amp; GSM</dt><dd className="font-semibold">{selectedDesign.fabricName} · {selectedDesign.gsm} GSM</dd></div>
+                <div><dt className="text-[#666666]">Pattern Style</dt><dd className="font-semibold">{selectedDesign.patternName || 'Solid'}</dd></div>
                 <div><dt className="text-[#666666]">Primary Color</dt><dd className="font-semibold">{selectedDesign.bodyColorName} ({selectedDesign.bodyColorHex})</dd></div>
                 <div><dt className="text-[#666666]">Accent Panel</dt><dd className="font-semibold">{selectedDesign.accentColorName} ({selectedDesign.accentColorHex})</dd></div>
                 <div><dt className="text-[#666666]">Logo Placement</dt><dd className="font-semibold">{selectedDesign.logoPlacementLabel}</dd></div>
                 <div><dt className="text-[#666666]">Branding Method</dt><dd className="font-semibold">{selectedDesign.brandingMethodName}</dd></div>
               </dl>
+              {selectedDesign.panels && (
+                <div className="mt-4 border-t border-[#E2E2E2] pt-3">
+                  <div className="mb-2 text-[10px] font-bold tracking-[0.12em] text-[#666666] uppercase">
+                    Panel HEX Breakdown
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {PANEL_LABELS.map((p) => {
+                      const hex = selectedDesign.panels?.[p.key];
+                      if (!hex) return null;
+                      return (
+                        <div key={p.key} className="flex items-center gap-2 border border-[#E2E2E2] p-2 text-[11px]">
+                          <span className="h-4 w-4 shrink-0 border border-black/25" style={{ backgroundColor: hex }} />
+                          <div className="min-w-0">
+                            <div className="truncate font-semibold">{p.label}</div>
+                            <div className="font-mono text-[10px] text-[#666666]">{hex.toUpperCase()}</div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              <div className="mt-5 flex flex-wrap gap-2 border-t border-[#E2E2E2] pt-4">
+                <button
+                  type="button"
+                  onClick={() => void downloadSavedDesignTechPack(selectedDesign)}
+                  className="inline-flex h-10 cursor-pointer items-center gap-2 bg-black px-5 text-xs font-semibold text-white uppercase hover:bg-[#333333]"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  Download Tech Pack PDF
+                </button>
+                {selectedDesign.previewDataUrl && (
+                  <button
+                    type="button"
+                    onClick={() => downloadMockup(selectedDesign)}
+                    className="inline-flex h-10 cursor-pointer items-center gap-2 border border-black px-4 text-xs font-semibold uppercase hover:bg-[#F2F2F2]"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download PNG Mockup
+                  </button>
+                )}
+              </div>
               {(() => {
                 const quote = linkedInquiry(selectedDesign.referenceId);
                 if (!quote) return null;

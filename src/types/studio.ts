@@ -6,6 +6,7 @@ export type BrandingMethodId =
   | 'embroidery'
   | 'screen-printing'
   | 'dtf-printing'
+  | 'sublimation'
   | 'heat-transfer'
   | 'silicone-printing';
 
@@ -18,7 +19,9 @@ export type LogoPlacementId =
   | 'full-back'
   | 'left-sleeve'
   | 'right-sleeve'
+  | 'collar'
   | 'hood'
+  | 'waistband'
   | 'pants-leg'
   | 'custom';
 
@@ -34,6 +37,57 @@ export type FabricWeaveType =
   | 'twill'
   | 'canvas'
   | 'poplin';
+
+export type PatternStyleId =
+  | 'solid'
+  | 'camo'
+  | 'chevron'
+  | 'dot-matrix'
+  | 'gradient'
+  | 'geometric'
+  | 'team-stripes'
+  | 'marbled'
+  | 'vintage-wash';
+
+export type PanelKey =
+  | 'body'
+  | 'sleeves'
+  | 'collar'
+  | 'cuffs'
+  | 'waistband'
+  | 'sidePanels'
+  | 'piping'
+  | 'stitching';
+
+export type PanelColors = Record<PanelKey, string>;
+
+export interface StudioSubCategory {
+  id: string;
+  name: string;
+  categorySlug: CategorySlug;
+  silhouette: StudioProductTemplate['silhouette'];
+  defaultFabricId: string;
+  recommendedGsmRange: [number, number];
+  defaultGsm: number;
+  defaultPatternId?: PatternStyleId;
+  defaultColors?: Partial<PanelColors>;
+  moq: string;
+  constructionNote: string;
+}
+
+export interface StudioPatternPreset {
+  id: PatternStyleId;
+  name: string;
+  description: string;
+}
+
+export interface StudioStockArtwork {
+  id: string;
+  name: string;
+  category: 'emblem' | 'sports' | 'combat' | 'streetwear' | 'numbers' | 'lettering';
+  svgDataUrl: string;
+  isCustom?: boolean;
+}
 
 export interface StudioFabric {
   id: string;
@@ -142,16 +196,20 @@ export interface SavedDesignRecord {
   savedAt: string;
   categorySlug: CategorySlug;
   categoryName: string;
+  subCategoryName?: string;
   productId: string;
   productName: string;
   fabricId: string;
   fabricName: string;
   fabricComposition: string;
   gsm: number;
+  patternId?: PatternStyleId;
+  patternName?: string;
   bodyColorName: string;
   bodyColorHex: string;
   accentColorName: string;
   accentColorHex: string;
+  panels?: Partial<PanelColors>;
   logoPlacementLabel: string;
   brandingMethodName: string;
   logoFileName?: string;
@@ -164,6 +222,8 @@ export interface StudioConfigState {
   products: StudioProductTemplate[];
   brandingMethods: StudioBrandingMethod[];
   productAssets: Record<string, ProductAngleAsset>;
+  customArtworks?: StudioStockArtwork[];
+  gsmPresets?: { label: string; gsm: number }[];
 }
 
 export interface StudioQuoteRecord {

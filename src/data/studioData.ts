@@ -332,6 +332,12 @@ export const DEFAULT_BRANDING_METHODS: StudioBrandingMethod[] = [
     previewNote: 'Visual preview shows sharp smooth color transfer.',
   },
   {
+    id: 'sublimation',
+    name: 'Sublimation',
+    description: 'Dye-infused all-over prints permanently bonded into polyester fibers.',
+    previewNote: 'Visual preview renders smooth zero-feel fused graphics.',
+  },
+  {
     id: 'heat-transfer',
     name: 'Heat Transfer',
     description: 'Clean vinyl, badge, or tagless neck heat-applied branding.',
@@ -354,8 +360,10 @@ export const LOGO_PLACEMENT_PRESETS: StudioPlacementPreset[] = [
   { id: 'full-back', label: 'Full Back', angle: 'back', x: 50, y: 46, scale: 1.25 },
   { id: 'left-sleeve', label: 'Left Sleeve', angle: 'left', x: 50, y: 38, scale: 0.6 },
   { id: 'right-sleeve', label: 'Right Sleeve', angle: 'right', x: 50, y: 38, scale: 0.6 },
+  { id: 'collar', label: 'Collar / Neck', angle: 'back', x: 50, y: 21, scale: 0.38 },
   { id: 'hood', label: 'Hood', angle: 'back', x: 50, y: 15, scale: 0.45 },
-  { id: 'pants-leg', label: 'Pants Leg', angle: 'front', x: 62, y: 48, scale: 0.55 },
+  { id: 'waistband', label: 'Waistband', angle: 'front', x: 50, y: 18, scale: 0.5 },
+  { id: 'pants-leg', label: 'Leg Panel', angle: 'front', x: 62, y: 48, scale: 0.55 },
   { id: 'custom', label: 'Custom Placement', angle: 'front', x: 50, y: 42, scale: 0.75 },
 ];
 

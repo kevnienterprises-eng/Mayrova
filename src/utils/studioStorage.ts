@@ -28,6 +28,8 @@ export function loadStudioConfig(): StudioConfigState {
           ? parsed.brandingMethods
           : DEFAULT_STUDIO_CONFIG.brandingMethods,
       productAssets: parsed.productAssets && typeof parsed.productAssets === 'object' ? parsed.productAssets : {},
+      customArtworks: Array.isArray(parsed.customArtworks) ? parsed.customArtworks : undefined,
+      gsmPresets: Array.isArray(parsed.gsmPresets) ? parsed.gsmPresets : undefined,
     };
   } catch {
     return DEFAULT_STUDIO_CONFIG;

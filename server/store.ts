@@ -286,6 +286,22 @@ export function deleteInquiryRecord(id: string): boolean {
   return false;
 }
 
+function sanitizePanels(raw: unknown): SavedDesignRecord['panels'] {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const src = raw as Record<string, unknown>;
+  const keys = ['body', 'sleeves', 'collar', 'cuffs', 'waistband', 'sidePanels', 'piping', 'stitching'] as const;
+  const out: Record<string, string> = {};
+  let hasAny = false;
+  for (const k of keys) {
+    const val = src[k];
+    if (typeof val === 'string' && /^#[0-9A-Fa-f]{6}$/.test(val)) {
+      out[k] = val;
+      hasAny = true;
+    }
+  }
+  return hasAny ? (out as SavedDesignRecord['panels']) : undefined;
+}
+
 export function addSavedDesignRecord(raw: Partial<SavedDesignRecord>): SavedDesignRecord {
   const store = loadStore();
   const design: SavedDesignRecord = {
@@ -293,12 +309,15 @@ export function addSavedDesignRecord(raw: Partial<SavedDesignRecord>): SavedDesi
     savedAt: cleanText(raw.savedAt, 80) || new Date().toLocaleString(),
     categorySlug: (raw.categorySlug as SavedDesignRecord['categorySlug']) || 'gym-fitness-wear',
     categoryName: cleanText(raw.categoryName, 80),
+    subCategoryName: cleanText(raw.subCategoryName, 120) || undefined,
     productId: cleanText(raw.productId, 80),
     productName: cleanText(raw.productName, 120),
     fabricId: cleanText(raw.fabricId, 80),
     fabricName: cleanText(raw.fabricName, 120),
     fabricComposition: cleanText(raw.fabricComposition, 140),
     gsm: Number.isFinite(Number(raw.gsm)) ? Number(raw.gsm) : 200,
+    patternId: (cleanText(raw.patternId, 40) as SavedDesignRecord['patternId']) || undefined,
+    patternName: cleanText(raw.patternName, 80) || undefined,
     bodyColorName: cleanText(raw.bodyColorName, 60),
     bodyColorHex: /^#[0-9A-Fa-f]{6}$/.test(String(raw.bodyColorHex ?? ''))
       ? String(raw.bodyColorHex)
@@ -307,6 +326,7 @@ export function addSavedDesignRecord(raw: Partial<SavedDesignRecord>): SavedDesi
     accentColorHex: /^#[0-9A-Fa-f]{6}$/.test(String(raw.accentColorHex ?? ''))
       ? String(raw.accentColorHex)
       : '#141414',
+    panels: sanitizePanels(raw.panels),
     logoPlacementLabel: cleanText(raw.logoPlacementLabel, 80),
     brandingMethodName: cleanText(raw.brandingMethodName, 80),
     logoFileName: cleanText(raw.logoFileName, 120) || undefined,

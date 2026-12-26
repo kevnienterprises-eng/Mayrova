@@ -3,12 +3,14 @@ import { Download, Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { ALL_PRODUCTS, CATEGORIES } from '../data/catalogData';
 import { DEFAULT_STUDIO_CONFIG } from '../data/studioData';
 import { CategorySlug } from '../types/catalog';
+import { DEFAULT_GSM_PRESETS, STUDIO_PATTERNS } from '../data/studioLibrary';
 import {
   FabricWeaveType,
   ProductAngleAsset,
   StudioConfigState,
   StudioFabric,
   StudioProductTemplate,
+  StudioStockArtwork,
 } from '../types/studio';
 import { readValidatedImageFile } from '../utils/studioStorage';
 
@@ -18,7 +20,7 @@ interface AdminManagerPageProps {
   onToast: (message: string) => void;
 }
 
-type AdminTab = 'assets' | 'fabrics' | 'products' | 'colors';
+type AdminTab = 'assets' | 'fabrics' | 'products' | 'colors' | 'artworks';
 
 export const AdminManagerPage: React.FC<AdminManagerPageProps> = ({
   studioConfig,
@@ -56,6 +58,12 @@ export const AdminManagerPage: React.FC<AdminManagerPageProps> = ({
   // Add color form
   const [colName, setColName] = useState('');
   const [colHex, setColHex] = useState('#2E4057');
+
+  // Artworks & GSM preset state
+  const [artName, setArtName] = useState('');
+  const [artCategory, setArtCategory] = useState<StudioStockArtwork['category']>('emblem');
+  const [gsmLabel, setGsmLabel] = useState('');
+  const [gsmValue, setGsmValue] = useState('220');
 
   const currentAsset: ProductAngleAsset = studioConfig.productAssets[selectedAssetTarget] ?? {
     productId: selectedAssetTarget,
@@ -137,6 +145,78 @@ export const AdminManagerPage: React.FC<AdminManagerPageProps> = ({
       productAssets: { ...studioConfig.productAssets, [selectedAssetTarget]: nextAsset },
     });
     onToast(trimmed ? '3D GLB/GLTF model reference saved.' : '3D model reference cleared.');
+  };
+
+  const handleUploadGlbFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const ext = file.name.toLowerCase().split('.').pop() || '';
+    if (!['glb', 'gltf'].includes(ext)) {
+      onToast('Unsupported 3D file. Please upload a .glb or .gltf asset.');
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      onToast('GLB exceeds 4 MB browser preview limit. Host on CDN and paste the HTTPS URL above.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') return;
+      const nextAsset: ProductAngleAsset = {
+        ...currentAsset,
+        productId: selectedAssetTarget,
+        model3dUrl: reader.result,
+        model3dName: file.name,
+        updatedAt: new Date().toLocaleString(),
+      };
+      onUpdateConfig({
+        ...studioConfig,
+        productAssets: { ...studioConfig.productAssets, [selectedAssetTarget]: nextAsset },
+      });
+      onToast(`Uploaded 3D model "${file.name}".`);
+    };
+    reader.onerror = () => onToast('Failed to read 3D model file.');
+    reader.readAsDataURL(file);
+  };
+
+  const handleUploadCustomArtwork = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const validated = await readValidatedImageFile(file, true);
+      const item: StudioStockArtwork = {
+        id: `custom-art-${Date.now()}`,
+        name: artName.trim() || validated.name.replace(/\.[^.]+$/, ''),
+        category: artCategory,
+        svgDataUrl: validated.dataUrl,
+        isCustom: true,
+      };
+      onUpdateConfig({
+        ...studioConfig,
+        customArtworks: [item, ...(studioConfig.customArtworks ?? [])],
+      });
+      setArtName('');
+      onToast(`Added stock artwork "${item.name}".`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Invalid artwork file.');
+    }
+  };
+
+  const handleAddGsmPreset = (e: React.FormEvent) => {
+    e.preventDefault();
+    const num = Math.max(120, Math.min(520, Math.round(Number(gsmValue) || 220)));
+    const label = gsmLabel.trim() || `${num}g Custom`;
+    const base = studioConfig.gsmPresets ?? DEFAULT_GSM_PRESETS;
+    onUpdateConfig({
+      ...studioConfig,
+      gsmPresets: [...base.filter((p) => p.gsm !== num), { label, gsm: num }].sort(
+        (a, b) => a.gsm - b.gsm,
+      ),
+    });
+    setGsmLabel('');
+    onToast(`Saved GSM preset "${label}" (${num} GSM).`);
   };
 
   const handleAddFabric = (e: React.FormEvent) => {
@@ -280,6 +360,7 @@ export const AdminManagerPage: React.FC<AdminManagerPageProps> = ({
               ['fabrics', `Fabric Library (${studioConfig.fabrics.length})`],
               ['products', `Studio Products (${studioConfig.products.length})`],
               ['colors', `Color Palette (${studioConfig.colors.length})`],
+              ['artworks', `Artworks & GSM (${(studioConfig.customArtworks ?? []).length})`],
             ] as [AdminTab, string][]
           ).map(([id, label]) => (
             <button
@@ -389,7 +470,7 @@ export const AdminManagerPage: React.FC<AdminManagerPageProps> = ({
               </div>
 
               <div className="border border-[#E2E2E2] bg-white p-5">
-                <h3 className="text-xs font-bold uppercase">Optional 3D Model (.GLB / .GLTF URL)</h3>
+                <h3 className="text-xs font-bold uppercase">Optional 3D Model (.GLB / .GLTF URL or File)</h3>
                 <div className="mt-2.5 flex gap-2">
                   <input
                     type="text"
@@ -406,6 +487,42 @@ export const AdminManagerPage: React.FC<AdminManagerPageProps> = ({
                     Save
                   </button>
                 </div>
+                <label className="mt-3 flex cursor-pointer items-center justify-center gap-2 border border-dashed border-black/35 bg-[#F8F8F8] px-4 py-3 text-[11px] font-semibold hover:border-black">
+                  <Upload className="h-3.5 w-3.5" />
+                  Upload Local .GLB / .GLTF (Max 4 MB)
+                  <input
+                    type="file"
+                    accept=".glb,.gltf,model/gltf-binary,model/gltf+json"
+                    onChange={handleUploadGlbFile}
+                    className="sr-only"
+                  />
+                </label>
+                {currentAsset.model3dUrl && (
+                  <div className="mt-2 flex items-center justify-between text-[11px]">
+                    <span className="truncate font-mono text-[#444444]">
+                      Loaded: {currentAsset.model3dName || 'Custom 3D URL'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateConfig({
+                          ...studioConfig,
+                          productAssets: {
+                            ...studioConfig.productAssets,
+                            [selectedAssetTarget]: {
+                              ...currentAsset,
+                              model3dUrl: undefined,
+                              model3dName: undefined,
+                            },
+                          },
+                        })
+                      }
+                      className="cursor-pointer font-semibold underline"
+                    >
+                      Remove 3D
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -611,6 +728,163 @@ export const AdminManagerPage: React.FC<AdminManagerPageProps> = ({
                   </button>
                 </div>
               ))}
+            </div>
+          </div>
+        )}
+
+        {/* Artworks, Patterns & GSM Presets Manager */}
+        {tab === 'artworks' && (
+          <div className="mt-8 grid gap-8 lg:grid-cols-12">
+            <div className="space-y-6 lg:col-span-5">
+              <div className="space-y-3 border border-[#E2E2E2] bg-[#F8F8F8] p-6">
+                <h3 className="text-xs font-bold uppercase">Upload Custom Stock Artwork</h3>
+                <p className="text-[11px] text-[#555555]">
+                  Add brand-safe PNG, JPG, or vector SVG artworks directly into the Design Studio stock gallery.
+                </p>
+                <input
+                  placeholder="Artwork Title (e.g., Team Crest)"
+                  value={artName}
+                  onChange={(e) => setArtName(e.target.value)}
+                  className="h-10 w-full border border-black/25 bg-white px-3 text-xs"
+                />
+                <select
+                  value={artCategory}
+                  onChange={(e) => setArtCategory(e.target.value as StudioStockArtwork['category'])}
+                  className="h-10 w-full border border-black/25 bg-white px-3 text-xs"
+                >
+                  {['emblem', 'sports', 'combat', 'streetwear', 'numbers', 'lettering'].map((cat) => (
+                    <option key={cat} value={cat}>Category: {cat}</option>
+                  ))}
+                </select>
+                <label className="flex cursor-pointer items-center justify-center gap-2 border border-dashed border-black/40 bg-white px-4 py-4 text-xs font-semibold hover:border-black">
+                  <Upload className="h-4 w-4" />
+                  Select PNG / JPG / Safe SVG
+                  <input
+                    type="file"
+                    accept=".png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml"
+                    onChange={handleUploadCustomArtwork}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+
+              <form onSubmit={handleAddGsmPreset} className="space-y-3 border border-[#E2E2E2] bg-[#F8F8F8] p-6">
+                <h3 className="text-xs font-bold uppercase">Manage GSM Quick Presets</h3>
+                <input
+                  placeholder="Preset Label (e.g., Heavy Interlock)"
+                  value={gsmLabel}
+                  onChange={(e) => setGsmLabel(e.target.value)}
+                  className="h-10 w-full border border-black/25 bg-white px-3 text-xs"
+                />
+                <input
+                  type="number"
+                  min={120}
+                  max={520}
+                  required
+                  value={gsmValue}
+                  onChange={(e) => setGsmValue(e.target.value)}
+                  className="h-10 w-full border border-black/25 bg-white px-3 font-mono text-xs"
+                />
+                <button
+                  type="submit"
+                  className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-1.5 bg-black text-xs font-semibold text-white uppercase"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add / Update Preset
+                </button>
+              </form>
+            </div>
+
+            <div className="space-y-6 lg:col-span-7">
+              <div className="border border-[#E2E2E2] p-6">
+                <h3 className="text-xs font-bold uppercase">
+                  Admin Stock Artworks ({(studioConfig.customArtworks ?? []).length})
+                </h3>
+                {(studioConfig.customArtworks ?? []).length === 0 ? (
+                  <p className="mt-3 text-xs text-[#666666]">
+                    No custom artworks uploaded yet. The 12 built-in Mayrova reference artworks remain active.
+                  </p>
+                ) : (
+                  <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    {(studioConfig.customArtworks ?? []).map((art) => (
+                      <div key={art.id} className="border border-[#E2E2E2] bg-[#FAFAFA] p-3">
+                        <div className="flex h-20 items-center justify-center bg-[#181818] p-2">
+                          <img src={art.svgDataUrl} alt={art.name} className="max-h-full max-w-full object-contain" />
+                        </div>
+                        <div className="mt-2 flex items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0">
+                            <div className="truncate font-bold">{art.name}</div>
+                            <div className="text-[10px] text-[#666666] uppercase">{art.category}</div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateConfig({
+                                ...studioConfig,
+                                customArtworks: (studioConfig.customArtworks ?? []).filter((a) => a.id !== art.id),
+                              })
+                            }
+                            className="cursor-pointer p-1 hover:opacity-60"
+                            aria-label={`Delete ${art.name}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="border border-[#E2E2E2] p-6">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold uppercase">Active GSM Presets</h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdateConfig({ ...studioConfig, gsmPresets: DEFAULT_GSM_PRESETS });
+                      onToast('Restored default GSM presets.');
+                    }}
+                    className="cursor-pointer text-[11px] font-semibold underline"
+                  >
+                    Reset Defaults
+                  </button>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {(studioConfig.gsmPresets ?? DEFAULT_GSM_PRESETS).map((preset) => (
+                    <div key={preset.gsm} className="inline-flex items-center gap-2 border border-black/20 bg-[#F8F8F8] px-3 py-1.5 text-xs">
+                      <span className="font-semibold">{preset.label}</span>
+                      <span className="font-mono text-[#555555]">{preset.gsm} GSM</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateConfig({
+                            ...studioConfig,
+                            gsmPresets: (studioConfig.gsmPresets ?? DEFAULT_GSM_PRESETS).filter(
+                              (p) => p.gsm !== preset.gsm,
+                            ),
+                          })
+                        }
+                        className="cursor-pointer text-[#666666] hover:text-black"
+                        aria-label={`Remove ${preset.gsm} GSM preset`}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="border border-[#E2E2E2] p-6">
+                <h3 className="text-xs font-bold uppercase">Built-in Surface Patterns ({STUDIO_PATTERNS.length})</h3>
+                <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                  {STUDIO_PATTERNS.map((pat) => (
+                    <div key={pat.id} className="border border-[#E2E2E2] bg-[#FAFAFA] p-2.5 text-[11px]">
+                      <div className="font-bold text-black">{pat.name}</div>
+                      <div className="text-[#666666]">{pat.description}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
         )}
