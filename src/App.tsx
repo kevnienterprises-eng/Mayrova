@@ -1,23 +1,53 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { CATEGORIES, DEFAULT_CONTACT_CONFIG } from './data/catalogData';
-import { AboutPage } from './pages/AboutPage';
-import { AdminControlCenterPage } from './pages/AdminControlCenterPage';
-import { CapabilitiesPage } from './pages/CapabilitiesPage';
-import { CatalogsLibraryPage } from './pages/CatalogsLibraryPage';
-import { CategoryPage } from './pages/CategoryPage';
-import { ContactPage } from './pages/ContactPage';
-import { DesignStudioPage } from './pages/DesignStudioPage';
-import { FlipbookPage } from './pages/FlipbookPage';
 import { HomePage } from './pages/HomePage';
-import { ProductDetailPage } from './pages/ProductDetailPage';
 import { AppRoute, CatalogId, CategorySlug, ContactConfig } from './types/catalog';
 import { StudioConfigState } from './types/studio';
 import { trackEvent } from './utils/analytics';
+import {
+  EMPTY_CATALOG_OVERRIDES,
+  PublicCatalogOverrides,
+  resolvePublicCatalog,
+} from './utils/catalogResolver';
 import { loadStudioConfig, saveStudioConfig } from './utils/studioStorage';
 
+const AboutPage = lazy(() =>
+  import('./pages/AboutPage').then((m) => ({ default: m.AboutPage })),
+);
+const AdminControlCenterPage = lazy(() =>
+  import('./pages/AdminControlCenterPage').then((m) => ({ default: m.AdminControlCenterPage })),
+);
+const CapabilitiesPage = lazy(() =>
+  import('./pages/CapabilitiesPage').then((m) => ({ default: m.CapabilitiesPage })),
+);
+const CatalogsLibraryPage = lazy(() =>
+  import('./pages/CatalogsLibraryPage').then((m) => ({ default: m.CatalogsLibraryPage })),
+);
+const CategoryPage = lazy(() =>
+  import('./pages/CategoryPage').then((m) => ({ default: m.CategoryPage })),
+);
+const ContactPage = lazy(() =>
+  import('./pages/ContactPage').then((m) => ({ default: m.ContactPage })),
+);
+const DesignStudioPage = lazy(() =>
+  import('./pages/DesignStudioPage').then((m) => ({ default: m.DesignStudioPage })),
+);
+const FlipbookPage = lazy(() =>
+  import('./pages/FlipbookPage').then((m) => ({ default: m.FlipbookPage })),
+);
+const ProductDetailPage = lazy(() =>
+  import('./pages/ProductDetailPage').then((m) => ({ default: m.ProductDetailPage })),
+);
+
 const CONTACT_STORAGE_KEY = 'mayrova_contact_config_v1';
+
+const RouteFallback: React.FC = () => (
+  <div className="mx-auto flex min-h-[50vh] max-w-[1440px] items-center justify-center px-6 py-20 text-xs font-semibold tracking-[0.16em] text-[#555555] uppercase">
+    Loading...
+  </div>
+);
 
 function parseHashRoute(hash: string): AppRoute {
   const clean = hash.replace(/^#\/?/, '').trim();
@@ -117,6 +147,13 @@ export default function App() {
     return DEFAULT_CONTACT_CONFIG;
   });
   const [studioConfig, setStudioConfig] = useState<StudioConfigState>(() => loadStudioConfig());
+  const [catalogOverrides, setCatalogOverrides] =
+    useState<PublicCatalogOverrides>(EMPTY_CATALOG_OVERRIDES);
+
+  const { categories: visibleCategories, products: visibleProducts } = useMemo(
+    () => resolvePublicCatalog(catalogOverrides),
+    [catalogOverrides],
+  );
 
   const showToast = useCallback((message: string) => {
     setToastMessage(message);
@@ -165,17 +202,32 @@ export default function App() {
 
   const refreshPublicConfig = useCallback(async () => {
     try {
-      const res = await fetch('/api/public-config');
-      if (!res.ok) return;
-      const json = await res.json();
-      if (json.contact) {
-        setContact((prev) => ({
-          ...prev,
-          ...json.contact,
-        }));
+      const [pubRes, studioRes] = await Promise.all([
+        fetch('/api/public-config'),
+        fetch('/api/studio-config'),
+      ]);
+      if (pubRes.ok) {
+        const json = await pubRes.json();
+        if (json.contact) {
+          setContact((prev) => ({
+            ...prev,
+            ...json.contact,
+          }));
+        }
+        setCatalogOverrides({
+          categoryControls: Array.isArray(json.categoryControls) ? json.categoryControls : [],
+          productOverrides: Array.isArray(json.productOverrides) ? json.productOverrides : [],
+          deletedProductIds: Array.isArray(json.deletedProductIds) ? json.deletedProductIds : [],
+        });
+      }
+      if (studioRes.ok) {
+        const studioJson = await studioRes.json();
+        if (studioJson.studioConfig) {
+          setStudioConfig(studioJson.studioConfig as StudioConfigState);
+        }
       }
     } catch {
-      // non-blocking
+      // non-blocking fallback to localStorage cache
     }
   }, []);
 
@@ -207,80 +259,104 @@ export default function App() {
 
   return (
     <div className="flex min-h-screen flex-col bg-white text-black">
-      <Header route={route} onNavigate={handleNavigate} />
+      <Header
+        route={route}
+        contact={contact}
+        firstCategorySlug={visibleCategories[0]?.slug}
+        onNavigate={handleNavigate}
+      />
 
       <main className="flex-1">
-        {route.view === 'home' && (
-          <HomePage contact={contact} onNavigate={handleNavigate} onToast={showToast} />
-        )}
-        {route.view === 'about' && <AboutPage contact={contact} onNavigate={handleNavigate} />}
-        {route.view === 'capabilities' && (
-          <CapabilitiesPage contact={contact} onNavigate={handleNavigate} />
-        )}
-        {route.view === 'category' && (
-          <CategoryPage
-            slug={route.slug}
-            contact={contact}
-            onNavigate={handleNavigate}
-            onToast={showToast}
-          />
-        )}
-        {route.view === 'product' && (
-          <ProductDetailPage
-            productId={route.productId}
-            contact={contact}
-            studioConfig={studioConfig}
-            onNavigate={handleNavigate}
-            onToast={showToast}
-          />
-        )}
-        {route.view === 'studio' && (
-          <DesignStudioPage
-            studioConfig={studioConfig}
-            contact={contact}
-            initialCategory={route.categorySlug}
-            onNavigate={handleNavigate}
-            onToast={showToast}
-          />
-        )}
-        {route.view === 'admin' && (
-          <AdminControlCenterPage
-            studioConfig={studioConfig}
-            onUpdateStudioConfig={handleUpdateStudioConfig}
-            onSyncPublicContact={handleUpdateContact}
-            onPublicSettingsChanged={() => void refreshPublicConfig()}
-            onToast={showToast}
-            initialSection={route.section}
-          />
-        )}
-        {route.view === 'flipbook' && (
-          <FlipbookPage
-            initialCatalogId={route.catalogId}
-            contact={contact}
-            onNavigate={handleNavigate}
-            onToast={showToast}
-          />
-        )}
-        {route.view === 'catalogs' && (
-          <CatalogsLibraryPage
-            contact={contact}
-            onNavigate={handleNavigate}
-            onToast={showToast}
-          />
-        )}
-        {route.view === 'contact' && (
-          <ContactPage
-            contact={contact}
-            onUpdateContact={handleUpdateContact}
-            prefillCategory={route.prefillCategory}
-            prefillProduct={route.prefillProduct}
-            prefillColor={route.prefillColor}
-            onToast={showToast}
-          />
-        )}
+        <Suspense fallback={<RouteFallback />}>
+          {route.view === 'home' && (
+            <HomePage
+              contact={contact}
+              categories={visibleCategories}
+              products={visibleProducts}
+              onNavigate={handleNavigate}
+              onToast={showToast}
+            />
+          )}
+          {route.view === 'about' && (
+            <AboutPage
+              contact={contact}
+              categories={visibleCategories}
+              onNavigate={handleNavigate}
+            />
+          )}
+          {route.view === 'capabilities' && (
+            <CapabilitiesPage contact={contact} onNavigate={handleNavigate} />
+          )}
+          {route.view === 'category' && (
+            <CategoryPage
+              slug={route.slug}
+              contact={contact}
+              categories={visibleCategories}
+              onNavigate={handleNavigate}
+              onToast={showToast}
+            />
+          )}
+          {route.view === 'product' && (
+            <ProductDetailPage
+              productId={route.productId}
+              contact={contact}
+              studioConfig={studioConfig}
+              categories={visibleCategories}
+              products={visibleProducts}
+              onNavigate={handleNavigate}
+              onToast={showToast}
+            />
+          )}
+          {route.view === 'studio' && (
+            <DesignStudioPage
+              studioConfig={studioConfig}
+              contact={contact}
+              initialCategory={route.categorySlug}
+              onNavigate={handleNavigate}
+              onToast={showToast}
+            />
+          )}
+          {route.view === 'admin' && (
+            <AdminControlCenterPage
+              studioConfig={studioConfig}
+              onUpdateStudioConfig={handleUpdateStudioConfig}
+              onSyncPublicContact={handleUpdateContact}
+              onPublicSettingsChanged={() => void refreshPublicConfig()}
+              onToast={showToast}
+              initialSection={route.section}
+            />
+          )}
+          {route.view === 'flipbook' && (
+            <FlipbookPage
+              initialCatalogId={route.catalogId}
+              contact={contact}
+              categories={visibleCategories}
+              onNavigate={handleNavigate}
+              onToast={showToast}
+            />
+          )}
+          {route.view === 'catalogs' && (
+            <CatalogsLibraryPage
+              contact={contact}
+              categories={visibleCategories}
+              onNavigate={handleNavigate}
+              onToast={showToast}
+            />
+          )}
+          {route.view === 'contact' && (
+            <ContactPage
+              contact={contact}
+              categories={visibleCategories}
+              prefillCategory={route.prefillCategory}
+              prefillProduct={route.prefillProduct}
+              prefillColor={route.prefillColor}
+              onToast={showToast}
+            />
+          )}
+        </Suspense>
       </main>
 
-      <Footer contact={contact} onNavigate={handleNavigate} />
+      <Footer contact={contact} categories={visibleCategories} onNavigate={handleNavigate} />
 
       {toastMessage && (
         <div

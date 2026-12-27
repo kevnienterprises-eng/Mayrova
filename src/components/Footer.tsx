@@ -2,15 +2,20 @@ import React from 'react';
 import { ArrowUpRight, Mail, MessageCircle } from 'lucide-react';
 import { BRAND_LOGO_PATH, CATEGORIES, OFFICIAL_CONTACT } from '../data/catalogData';
 import { sanitizeExternalUrl } from './OfficialContactBar';
-import { AppRoute, ContactConfig } from '../types/catalog';
+import { ApparelCategory, AppRoute, ContactConfig } from '../types/catalog';
 import { trackEvent } from '../utils/analytics';
 
 interface FooterProps {
   contact: ContactConfig;
+  categories?: ApparelCategory[];
   onNavigate: (route: AppRoute) => void;
 }
 
-export const Footer: React.FC<FooterProps> = ({ contact, onNavigate }) => {
+export const Footer: React.FC<FooterProps> = ({
+  contact,
+  categories = CATEGORIES,
+  onNavigate,
+}) => {
   const whatsappUrl = sanitizeExternalUrl(contact.whatsappLink, OFFICIAL_CONTACT.whatsappLink);
   const alibabaUrl = sanitizeExternalUrl(contact.alibabaUrl, OFFICIAL_CONTACT.alibabaUrl);
   const email = (contact.emailAddress || OFFICIAL_CONTACT.emailAddress).trim();
@@ -66,7 +71,7 @@ export const Footer: React.FC<FooterProps> = ({ contact, onNavigate }) => {
               Product Categories
             </h3>
             <ul className="mt-4 space-y-2.5 text-sm">
-              {CATEGORIES.map((cat) => (
+              {categories.map((cat) => (
                 <li key={cat.slug}>
                   <button
                     type="button"

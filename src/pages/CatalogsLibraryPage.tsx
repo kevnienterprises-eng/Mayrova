@@ -3,21 +3,24 @@ import { BookOpen, Download, ShieldCheck } from 'lucide-react';
 import { EditorialImage } from '../components/EditorialImage';
 import { OfficialContactBar } from '../components/OfficialContactBar';
 import { UniformEditorialPlate } from '../components/UniformEditorialPlate';
-import { CATEGORIES, getTotalProductCount } from '../data/catalogData';
-import { AppRoute, CatalogId, ContactConfig } from '../types/catalog';
+import { CATEGORIES } from '../data/catalogData';
+import { ApparelCategory, AppRoute, CatalogId, ContactConfig } from '../types/catalog';
 import { downloadCatalogPdf } from '../utils/pdfGenerator';
 
 interface CatalogsLibraryPageProps {
   contact: ContactConfig;
+  categories?: ApparelCategory[];
   onNavigate: (route: AppRoute) => void;
   onToast: (message: string) => void;
 }
 
 export const CatalogsLibraryPage: React.FC<CatalogsLibraryPageProps> = ({
   contact,
+  categories = CATEGORIES,
   onNavigate,
   onToast,
 }) => {
+  const totalProducts = categories.reduce((sum, cat) => sum + cat.products.length, 0);
   const [busyId, setBusyId] = useState<CatalogId | null>(null);
   const [recipientName, setRecipientName] = useState('');
 
@@ -89,7 +92,7 @@ export const CatalogsLibraryPage: React.FC<CatalogsLibraryPageProps> = ({
               Mayrova Industries — Complete Master Apparel Catalog
             </h2>
             <p className="mt-3 max-w-xl text-sm leading-relaxed text-neutral-300">
-              Combines all eight apparel categories including Gym &amp; Fitness Wear ({getTotalProductCount()} garments), selective-color photography, customization matrix, corrected 9-stage manufacturing workflow, global supply solutions, official clickable contact links, and permanent brand protection.
+              Combines all active apparel categories ({categories.length} divisions, {totalProducts} garments), selective-color photography, customization matrix, corrected 9-stage manufacturing workflow, global supply solutions, official clickable contact links, and permanent brand protection.
             </p>
             <div className="mt-7 flex flex-wrap gap-3">
               <button
@@ -113,7 +116,7 @@ export const CatalogsLibraryPage: React.FC<CatalogsLibraryPageProps> = ({
           </div>
 
           <div className="grid grid-cols-4 gap-1 sm:grid-cols-8 lg:col-span-5">
-            {CATEGORIES.map((cat) => (
+            {categories.map((cat) => (
               <div
                 key={cat.slug}
                 className="flex h-28 flex-col justify-between border border-white/15 bg-[#121212] p-2"
@@ -128,10 +131,10 @@ export const CatalogsLibraryPage: React.FC<CatalogsLibraryPageProps> = ({
         </div>
       </section>
 
-      {/* Seven Individual Category PDFs */}
+      {/* Individual Category PDFs */}
       <section className="mx-auto max-w-[1440px] px-6 py-16 lg:px-10">
         <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
-          {CATEGORIES.map((cat) => (
+          {categories.map((cat) => (
             <div key={cat.slug} className="flex flex-col border border-[#E2E2E2] bg-white">
               <div className="aspect-[4/3] overflow-hidden bg-[#111111]">
                 {cat.imageUrl ? (

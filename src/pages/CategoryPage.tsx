@@ -3,13 +3,14 @@ import { ArrowRight, BookOpen, Download, Search } from 'lucide-react';
 import { EditorialImage } from '../components/EditorialImage';
 import { OfficialContactBar } from '../components/OfficialContactBar';
 import { UniformEditorialPlate } from '../components/UniformEditorialPlate';
-import { CATEGORIES, getCategoryBySlug } from '../data/catalogData';
-import { AppRoute, CategorySlug, ContactConfig } from '../types/catalog';
+import { CATEGORIES } from '../data/catalogData';
+import { ApparelCategory, AppRoute, CategorySlug, ContactConfig } from '../types/catalog';
 import { downloadCatalogPdf } from '../utils/pdfGenerator';
 
 interface CategoryPageProps {
   slug: CategorySlug;
   contact: ContactConfig;
+  categories?: ApparelCategory[];
   onNavigate: (route: AppRoute) => void;
   onToast: (message: string) => void;
 }
@@ -17,14 +18,16 @@ interface CategoryPageProps {
 export const CategoryPage: React.FC<CategoryPageProps> = ({
   slug,
   contact,
+  categories = CATEGORIES,
   onNavigate,
   onToast,
 }) => {
-  const category = getCategoryBySlug(slug) ?? CATEGORIES[0];
+  const category = categories.find((c) => c.slug === slug);
   const [query, setQuery] = useState('');
   const [downloading, setDownloading] = useState(false);
 
   const filteredProducts = useMemo(() => {
+    if (!category) return [];
     const q = query.trim().toLowerCase();
     if (!q) return category.products;
     return category.products.filter(
@@ -34,6 +37,24 @@ export const CategoryPage: React.FC<CategoryPageProps> = ({
         p.shortDescription.toLowerCase().includes(q),
     );
   }, [category, query]);
+
+  if (!category) {
+    return (
+      <div className="mx-auto max-w-[1440px] px-6 py-24 text-center">
+        <h1 className="font-display text-2xl font-bold uppercase">Category currently unavailable</h1>
+        <p className="mt-2 text-sm text-[#555555]">
+          This division is hidden or no longer listed in the active catalog.
+        </p>
+        <button
+          type="button"
+          onClick={() => onNavigate({ view: 'home' })}
+          className="mt-6 cursor-pointer bg-black px-6 py-3 text-xs font-semibold tracking-[0.12em] text-white uppercase"
+        >
+          Return to Catalog
+        </button>
+      </div>
+    );
+  }
 
   const handleDownload = async () => {
     try {
@@ -53,7 +74,7 @@ export const CategoryPage: React.FC<CategoryPageProps> = ({
       {/* Category Switcher Bar */}
       <div className="border-b border-[#E2E2E2] bg-[#F2F2F2]">
         <div className="mx-auto flex max-w-[1440px] items-center gap-1 overflow-x-auto px-6 py-2.5 lg:px-10">
-          {CATEGORIES.map((c) => {
+          {categories.map((c) => {
             const active = c.slug === category.slug;
             return (
               <button

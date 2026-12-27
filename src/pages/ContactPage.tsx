@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowUpRight, Check, Copy, Mail, MessageCircle, Settings2, Trash2, Upload } from 'lucide-react';
+import { ArrowUpRight, Check, Copy, Mail, MessageCircle, Trash2, Upload } from 'lucide-react';
 import { sanitizeExternalUrl } from '../components/OfficialContactBar';
 import { CATEGORIES, OFFICIAL_CONTACT } from '../data/catalogData';
-import { ContactConfig, InquiryRecord } from '../types/catalog';
+import { ApparelCategory, ContactConfig, InquiryRecord } from '../types/catalog';
 import { syncInquiryToServer } from '../utils/analytics';
 
 interface ContactPageProps {
   contact: ContactConfig;
-  onUpdateContact: (next: ContactConfig) => void;
+  categories?: ApparelCategory[];
   prefillCategory?: string;
   prefillProduct?: string;
   prefillColor?: string;
@@ -19,11 +19,13 @@ const INQUIRIES_STORAGE_KEY = 'mayrova_saved_inquiries_v1';
 interface UploadedPreview {
   name: string;
   dataUrl: string;
+  file: File;
+  uploadedId?: string;
 }
 
 export const ContactPage: React.FC<ContactPageProps> = ({
   contact,
-  onUpdateContact,
+  categories = CATEGORIES,
   prefillCategory = '',
   prefillProduct = '',
   prefillColor = '',
@@ -32,7 +34,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({
   const [customerName, setCustomerName] = useState('');
   const [companyName, setCompanyName] = useState('');
   const [email, setEmail] = useState('');
-  const [category, setCategory] = useState(prefillCategory || CATEGORIES[0].name);
+  const [category, setCategory] = useState(prefillCategory || categories[0]?.name || CATEGORIES[0].name);
   const [productDescription, setProductDescription] = useState(
     prefillProduct
       ? `${prefillProduct}${prefillColor ? ` — Preferred color: ${prefillColor}` : ''}`
@@ -44,12 +46,6 @@ export const ContactPage: React.FC<ContactPageProps> = ({
   const [uploads, setUploads] = useState<UploadedPreview[]>([]);
   const [submittedRecord, setSubmittedRecord] = useState<InquiryRecord | null>(null);
   const [savedInquiries, setSavedInquiries] = useState<InquiryRecord[]>([]);
-
-  const [editingChannels, setEditingChannels] = useState(false);
-  const [draftWhatsapp, setDraftWhatsapp] = useState(contact.whatsappLink);
-  const [draftEmail, setDraftEmail] = useState(contact.emailAddress);
-  const [draftAlibaba, setDraftAlibaba] = useState(contact.alibabaUrl);
-  const [draftWebsite, setDraftWebsite] = useState(contact.websiteUrl);
 
   useEffect(() => {
     if (prefillCategory) setCategory(prefillCategory);
@@ -72,12 +68,16 @@ export const ContactPage: React.FC<ContactPageProps> = ({
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []).slice(0, 5);
     files.forEach((file) => {
+      if (file.size > 15 * 1024 * 1024) {
+        onToast(`"${file.name}" exceeds the 15 MB upload limit.`);
+        return;
+      }
       const reader = new FileReader();
       reader.onload = () => {
         if (typeof reader.result === 'string') {
           setUploads((prev) => [
             ...prev.slice(0, 4),
-            { name: file.name, dataUrl: reader.result as string },
+            { name: file.name, dataUrl: reader.result as string, file },
           ]);
         }
       };
@@ -104,8 +104,26 @@ export const ContactPage: React.FC<ContactPageProps> = ({
       .filter(Boolean)
       .join('\n');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const referenceNames: string[] = [];
+    for (const item of uploads) {
+      try {
+        const form = new FormData();
+        form.append('file', item.file);
+        const res = await fetch('/api/references', { method: 'POST', body: form });
+        if (res.ok) {
+          const json = await res.json().catch(() => ({}));
+          const refId = json?.reference?.id as string | undefined;
+          referenceNames.push(refId ? `${item.name} [ref:${refId}]` : item.name);
+        } else {
+          referenceNames.push(item.name);
+        }
+      } catch {
+        referenceNames.push(item.name);
+      }
+    }
+
     const record: InquiryRecord = {
       id: `RFQ-${String(Date.now()).slice(-6)}`,
       submittedAt: new Date().toLocaleString(),
@@ -117,7 +135,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({
       quantity: quantity.trim(),
       destinationCountry: destinationCountry.trim(),
       customizationRequirements: customizationRequirements.trim(),
-      referenceImageNames: uploads.map((u) => u.name),
+      referenceImageNames: referenceNames,
       source: 'contact-form',
       status: 'New',
     };
@@ -131,20 +149,6 @@ export const ContactPage: React.FC<ContactPageProps> = ({
     }
     syncInquiryToServer(record as unknown as Record<string, unknown>);
     onToast(`Inquiry ${record.id} submitted to Mayrova Industries.`);
-  };
-
-  const handleSaveChannels = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleaned: ContactConfig = {
-      whatsappLink: draftWhatsapp.trim(),
-      emailAddress: draftEmail.trim(),
-      alibabaUrl: draftAlibaba.trim(),
-      websiteUrl: draftWebsite.trim(),
-      phoneDisplay: draftWhatsapp.trim() || '[WHATSAPP BUSINESS NUMBER]',
-    };
-    onUpdateContact(cleaned);
-    setEditingChannels(false);
-    onToast('Contact channels updated for website & generated PDFs.');
   };
 
   const handleCopySummary = async (text: string) => {
@@ -172,89 +176,8 @@ export const ContactPage: React.FC<ContactPageProps> = ({
               Reach our team through WhatsApp, Email, or Alibaba, or submit a structured custom manufacturing quote request below.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setDraftWhatsapp(contact.whatsappLink);
-              setDraftEmail(contact.emailAddress);
-              setDraftAlibaba(contact.alibabaUrl);
-              setDraftWebsite(contact.websiteUrl);
-              setEditingChannels((prev) => !prev);
-            }}
-            className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap border border-black/25 px-4 text-xs font-semibold tracking-[0.1em] text-black uppercase hover:border-black"
-          >
-            <Settings2 className="h-3.5 w-3.5" />
-            {editingChannels ? 'Close Link Setup' : 'Edit Live Contact Links'}
-          </button>
         </div>
       </section>
-
-      {/* Editable Live Contact Links Panel (replaces fake links with real configurable URLs) */}
-      {editingChannels && (
-        <section className="border-b border-[#E2E2E2] bg-[#F2F2F2]">
-          <form
-            onSubmit={handleSaveChannels}
-            className="mx-auto grid max-w-[1440px] gap-4 px-6 py-8 sm:grid-cols-2 lg:grid-cols-5 lg:px-10"
-          >
-            <div>
-              <label className="block text-[11px] font-semibold tracking-[0.1em] uppercase">
-                WhatsApp URL
-              </label>
-              <input
-                type="url"
-                value={draftWhatsapp}
-                onChange={(e) => setDraftWhatsapp(e.target.value)}
-                placeholder="https://wa.me/92300..."
-                className="mt-1.5 h-10 w-full border border-black/25 bg-white px-3 text-xs focus:border-black focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-semibold tracking-[0.1em] uppercase">
-                Business Email
-              </label>
-              <input
-                type="email"
-                value={draftEmail}
-                onChange={(e) => setDraftEmail(e.target.value)}
-                placeholder="sales@yourcompany.com"
-                className="mt-1.5 h-10 w-full border border-black/25 bg-white px-3 text-xs focus:border-black focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-semibold tracking-[0.1em] uppercase">
-                Alibaba Profile URL
-              </label>
-              <input
-                type="url"
-                value={draftAlibaba}
-                onChange={(e) => setDraftAlibaba(e.target.value)}
-                placeholder="https://yourcompany.en.alibaba.com"
-                className="mt-1.5 h-10 w-full border border-black/25 bg-white px-3 text-xs focus:border-black focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-semibold tracking-[0.1em] uppercase">
-                Website URL (for PDFs)
-              </label>
-              <input
-                type="url"
-                value={draftWebsite}
-                onChange={(e) => setDraftWebsite(e.target.value)}
-                placeholder="https://mayrovaindustries.com"
-                className="mt-1.5 h-10 w-full border border-black/25 bg-white px-3 text-xs focus:border-black focus:outline-none"
-              />
-            </div>
-            <div className="flex items-end">
-              <button
-                type="submit"
-                className="h-10 w-full cursor-pointer bg-black px-5 text-xs font-semibold tracking-[0.12em] text-white uppercase hover:bg-[#333333]"
-              >
-                Save Links
-              </button>
-            </div>
-          </form>
-        </section>
-      )}
 
       {/* Three Official Direct Channels */}
       <section className="border-b border-[#E2E2E2]">
@@ -440,7 +363,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({
                     onChange={(e) => setCategory(e.target.value)}
                     className="mt-1.5 h-11 w-full cursor-pointer border border-black/25 bg-white px-3.5 text-sm focus:border-black focus:outline-none"
                   >
-                    {CATEGORIES.map((c) => (
+                    {categories.map((c) => (
                       <option key={c.slug} value={c.name}>
                         {c.number} — {c.name}
                       </option>

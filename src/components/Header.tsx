@@ -1,21 +1,34 @@
 import React, { useState } from 'react';
 import { Menu, X } from 'lucide-react';
 import { BRAND_LOGO_PATH, OFFICIAL_CONTACT } from '../data/catalogData';
-import { AppRoute } from '../types/catalog';
+import { AppRoute, CategorySlug, ContactConfig } from '../types/catalog';
 import { trackEvent } from '../utils/analytics';
+import { sanitizeExternalUrl } from './OfficialContactBar';
 
 interface HeaderProps {
   route: AppRoute;
+  contact?: ContactConfig;
+  firstCategorySlug?: CategorySlug;
   onNavigate: (route: AppRoute) => void;
 }
 
-export const Header: React.FC<HeaderProps> = ({ route, onNavigate }) => {
+export const Header: React.FC<HeaderProps> = ({
+  route,
+  contact,
+  firstCategorySlug = 'sportswear',
+  onNavigate,
+}) => {
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  const whatsappUrl = sanitizeExternalUrl(contact?.whatsappLink, OFFICIAL_CONTACT.whatsappLink);
+  const alibabaUrl = sanitizeExternalUrl(contact?.alibabaUrl, OFFICIAL_CONTACT.alibabaUrl);
+  const email = (contact?.emailAddress || OFFICIAL_CONTACT.emailAddress).trim();
+  const mailtoUrl = `mailto:${encodeURIComponent(email).replace(/%40/g, '@')}`;
 
   const navItems: { label: string; target: AppRoute; active: boolean }[] = [
     {
       label: 'Categories',
-      target: { view: 'category', slug: 'sportswear' },
+      target: { view: 'category', slug: firstCategorySlug },
       active: route.view === 'category' || route.view === 'product',
     },
     { label: 'About', target: { view: 'about' }, active: route.view === 'about' },
@@ -52,7 +65,7 @@ export const Header: React.FC<HeaderProps> = ({ route, onNavigate }) => {
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-neutral-200">
             <a
-              href={OFFICIAL_CONTACT.whatsappLink}
+              href={whatsappUrl}
               target="_blank"
               rel="noreferrer"
               onClick={() => trackEvent('click_whatsapp', { label: 'Header' })}
@@ -62,15 +75,15 @@ export const Header: React.FC<HeaderProps> = ({ route, onNavigate }) => {
             </a>
             <span aria-hidden="true" className="text-neutral-600">·</span>
             <a
-              href={OFFICIAL_CONTACT.emailLink}
+              href={mailtoUrl}
               onClick={() => trackEvent('click_email', { label: 'Header' })}
               className="whitespace-nowrap hover:text-white hover:underline"
             >
-              {OFFICIAL_CONTACT.emailAddress}
+              {email}
             </a>
             <span aria-hidden="true" className="hidden text-neutral-600 md:inline">·</span>
             <a
-              href={OFFICIAL_CONTACT.alibabaUrl}
+              href={alibabaUrl}
               target="_blank"
               rel="noreferrer"
               onClick={() => trackEvent('click_alibaba', { label: 'Header' })}

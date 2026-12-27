@@ -1,19 +1,24 @@
-import React, { useEffect, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, Download, Palette } from 'lucide-react';
 import { EditorialImage } from '../components/EditorialImage';
 import { GarmentTechnicalFlat } from '../components/GarmentTechnicalFlat';
 import { OfficialContactBar } from '../components/OfficialContactBar';
-import { ProductViewer360 } from '../components/ProductViewer360';
 import { UniformEditorialPlate } from '../components/UniformEditorialPlate';
-import { getCategoryBySlug, getProductById } from '../data/catalogData';
-import { AppRoute, ContactConfig } from '../types/catalog';
+import { ALL_PRODUCTS, CATEGORIES } from '../data/catalogData';
+import { ApparelCategory, AppRoute, CatalogProduct, ContactConfig } from '../types/catalog';
 import { StudioConfigState } from '../types/studio';
 import { downloadCatalogPdf } from '../utils/pdfGenerator';
+
+const LazyProductViewer360 = lazy(() =>
+  import('../components/ProductViewer360').then((m) => ({ default: m.ProductViewer360 })),
+);
 
 interface ProductDetailPageProps {
   productId: string;
   contact: ContactConfig;
   studioConfig: StudioConfigState;
+  categories?: ApparelCategory[];
+  products?: CatalogProduct[];
   onNavigate: (route: AppRoute) => void;
   onToast: (message: string) => void;
 }
@@ -24,11 +29,13 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   productId,
   contact,
   studioConfig,
+  categories = CATEGORIES,
+  products = ALL_PRODUCTS,
   onNavigate,
   onToast,
 }) => {
-  const product = getProductById(productId);
-  const category = product ? getCategoryBySlug(product.categorySlug) : undefined;
+  const product = products.find((p) => p.id === productId);
+  const category = product ? categories.find((c) => c.slug === product.categorySlug) : undefined;
   const [activeTab, setActiveTab] = useState<GalleryTab>('main');
   const [selectedColor, setSelectedColor] = useState(0);
   const [downloading, setDownloading] = useState(false);
@@ -119,20 +126,28 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
           {/* Left Sticky Gallery */}
           <div className="lg:sticky lg:top-24 lg:col-span-6">
             {activeTab === '360' ? (
-              <ProductViewer360
-                productName={`Custom ${product.name}`}
-                asset={studioConfig.productAssets[product.id]}
-                fallbackMainImageUrl={category.imageUrl}
-                fallbackAlt={`${category.name} editorial reference for ${product.name}`}
-                renderStandardView={(angle) => (
-                  <GarmentTechnicalFlat
-                    product={product}
-                    mode={angle === 'back' ? 'back' : 'front'}
-                    colorHex={activeSwatch.hex}
-                  />
-                )}
-                onOpenAssetManager={() => onNavigate({ view: 'admin' })}
-              />
+              <Suspense
+                fallback={
+                  <div className="flex aspect-[4/5] w-full items-center justify-center border border-[#E2E2E2] bg-[#F2F2F2] text-xs font-semibold tracking-[0.12em] text-[#555555] uppercase">
+                    Loading 360° Viewer...
+                  </div>
+                }
+              >
+                <LazyProductViewer360
+                  productName={`Custom ${product.name}`}
+                  asset={studioConfig.productAssets[product.id]}
+                  fallbackMainImageUrl={category.imageUrl}
+                  fallbackAlt={`${category.name} editorial reference for ${product.name}`}
+                  renderStandardView={(angle) => (
+                    <GarmentTechnicalFlat
+                      product={product}
+                      mode={angle === 'back' ? 'back' : 'front'}
+                      colorHex={activeSwatch.hex}
+                    />
+                  )}
+                  onOpenAssetManager={() => onNavigate({ view: 'admin' })}
+                />
+              </Suspense>
             ) : (
               <div className="aspect-[4/5] w-full overflow-hidden border border-[#E2E2E2] bg-[#111111]">
                 {activeTab === 'main' ? (

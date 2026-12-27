@@ -27,7 +27,6 @@ import {
 import { AnalyticsOverviewResponse } from '../../types/admin';
 import { SavedDesignRecord } from '../../types/studio';
 import { PANEL_LABELS } from '../../data/studioLibrary';
-import { downloadSavedDesignTechPack } from '../../utils/techPackPdf';
 
 interface AdminAnalyticsPanelProps {
   mode: 'overview' | 'studio';
@@ -277,7 +276,11 @@ export const AdminAnalyticsPanel: React.FC<AdminAnalyticsPanelProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => void downloadSavedDesignTechPack(d)}
+                          onClick={() => {
+                            void import('../../utils/techPackPdf').then(({ downloadSavedDesignTechPack }) =>
+                              downloadSavedDesignTechPack(d),
+                            );
+                          }}
                           className="inline-flex h-8 cursor-pointer items-center justify-center gap-1 border border-black bg-black px-2.5 text-[10px] font-semibold text-white uppercase hover:bg-[#333333]"
                           aria-label="Download Tech Pack PDF"
                         >
@@ -366,7 +369,11 @@ export const AdminAnalyticsPanel: React.FC<AdminAnalyticsPanelProps> = ({
               <div className="mt-5 flex flex-wrap gap-2 border-t border-[#E2E2E2] pt-4">
                 <button
                   type="button"
-                  onClick={() => void downloadSavedDesignTechPack(selectedDesign)}
+                  onClick={() => {
+                    void import('../../utils/techPackPdf').then(({ downloadSavedDesignTechPack }) =>
+                      downloadSavedDesignTechPack(selectedDesign),
+                    );
+                  }}
                   className="inline-flex h-10 cursor-pointer items-center gap-2 bg-black px-5 text-xs font-semibold text-white uppercase hover:bg-[#333333]"
                 >
                   <FileText className="h-3.5 w-3.5" />

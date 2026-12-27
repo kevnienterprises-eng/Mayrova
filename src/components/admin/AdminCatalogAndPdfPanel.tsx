@@ -21,7 +21,7 @@ import {
   InquiryRecord,
   InquiryStatus,
 } from '../../types/catalog';
-import { readValidatedImageFile } from '../../utils/studioStorage';
+import { adminFetch, uploadAdminMedia } from '../../utils/adminApi';
 
 interface AdminCatalogAndPdfPanelProps {
   mode: 'inquiries' | 'catalog' | 'pdf' | 'settings';
@@ -68,36 +68,56 @@ export const AdminCatalogAndPdfPanel: React.FC<AdminCatalogAndPdfPanelProps> = (
   })();
 
   const handleStatusChange = async (id: string, status: InquiryStatus) => {
-    const res = await fetch(`/api/admin/inquiries/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status }),
-    });
-    if (res.ok) {
-      onToast(`Inquiry ${id} updated to ${status}.`);
-      onRefresh();
-    } else {
-      onToast('Could not update inquiry status.');
+    try {
+      const res = await adminFetch(`/api/admin/inquiries/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status }),
+      });
+      if (res.ok) {
+        onToast(`Inquiry ${id} updated to ${status}.`);
+        onRefresh();
+      } else {
+        onToast('Could not update inquiry status.');
+      }
+    } catch {
+      onToast('Unable to reach server to update inquiry status.');
     }
   };
 
   const handleDeleteInquiry = async (id: string) => {
-    const res = await fetch(`/api/admin/inquiries/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    if (res.ok) {
-      if (selectedInquiry?.id === id) setSelectedInquiry(null);
-      onToast(`Removed inquiry ${id}.`);
-      onRefresh();
+    try {
+      const res = await adminFetch(`/api/admin/inquiries/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      if (res.ok) {
+        if (selectedInquiry?.id === id) setSelectedInquiry(null);
+        onToast(`Removed inquiry ${id}.`);
+        onRefresh();
+      }
+    } catch {
+      onToast('Unable to reach server to remove inquiry.');
     }
   };
 
-  const handleExportCsv = () => {
-    const a = document.createElement('a');
-    a.href = '/api/admin/inquiries/export';
-    a.download = 'Mayrova-Industries-Leads.csv';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    onToast('Exported leads CSV.');
+  const handleExportCsv = async () => {
+    try {
+      const res = await adminFetch('/api/admin/inquiries/export');
+      if (!res.ok) {
+        onToast('Could not export leads CSV.');
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'Mayrova-Industries-Leads.csv';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      onToast('Exported leads CSV.');
+    } catch {
+      onToast('Unable to reach server to export leads CSV.');
+    }
   };
 
   const handleToggleCategory = async (slug: CategorySlug) => {
@@ -162,26 +182,17 @@ export const AdminCatalogAndPdfPanel: React.FC<AdminCatalogAndPdfPanelProps> = (
     e.target.value = '';
     if (!file || !editingProduct) return;
     try {
-      const res = await readValidatedImageFile(file, false);
-      let storedUrl = res.dataUrl;
-      try {
-        const uploadRes = await fetch('/api/admin/media-upload', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ filename: file.name, dataUrl: res.dataUrl }),
-        });
-        if (uploadRes.ok) {
-          const uploaded = (await uploadRes.json()) as { url?: string };
-          if (uploaded.url) storedUrl = uploaded.url;
-        }
-      } catch {
-        // Fallback to inline dataUrl when running without media upload route
-      }
+      const asset = await uploadAdminMedia({
+        file,
+        category: 'angles',
+        productId: editingProduct.id,
+        slot,
+      });
       setEditingProduct({
         ...editingProduct,
-        customImages: { ...(editingProduct.customImages ?? {}), [slot]: storedUrl },
+        customImages: { ...(editingProduct.customImages ?? {}), [slot]: asset.url },
       });
-      onToast(`Uploaded ${slot.replace('Url', '')} image.`);
+      onToast(`Uploaded ${slot.replace('Url', '')} image to VPS storage.`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Invalid image.');
     }
@@ -195,36 +206,44 @@ export const AdminCatalogAndPdfPanel: React.FC<AdminCatalogAndPdfPanelProps> = (
       onToast('Please upload a valid .pdf file.');
       return;
     }
-    if (file.size > 8 * 1024 * 1024) {
-      onToast('PDF file must be 8 MB or smaller.');
+    if (file.size > 15 * 1024 * 1024) {
+      onToast('PDF file must be 15 MB or smaller.');
       return;
     }
     const reader = new FileReader();
     reader.onload = async () => {
       if (typeof reader.result !== 'string') return;
-      const res = await fetch(`/api/admin/pdf-upload/${encodeURIComponent(catalogId)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dataUrl: reader.result, filename: file.name }),
-      });
-      if (res.ok) {
-        onToast(`Uploaded custom PDF for ${catalogId}.`);
-        onRefresh();
-      } else {
-        const err = await res.json().catch(() => ({}));
-        onToast(err.error || 'PDF upload failed.');
+      try {
+        const res = await adminFetch(`/api/admin/pdf-upload/${encodeURIComponent(catalogId)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dataUrl: reader.result, filename: file.name }),
+        });
+        if (res.ok) {
+          onToast(`Uploaded custom PDF for ${catalogId} to VPS storage.`);
+          onRefresh();
+        } else {
+          const err = await res.json().catch(() => ({}));
+          onToast(err.error || 'PDF upload failed.');
+        }
+      } catch {
+        onToast('Unable to reach server to upload PDF.');
       }
     };
     reader.readAsDataURL(file);
   };
 
   const handleRevertPdf = async (catalogId: CatalogId) => {
-    const res = await fetch(`/api/admin/pdf-upload/${encodeURIComponent(catalogId)}`, {
-      method: 'DELETE',
-    });
-    if (res.ok) {
-      onToast(`Reverted ${catalogId} to dynamically generated protected PDF.`);
-      onRefresh();
+    try {
+      const res = await adminFetch(`/api/admin/pdf-upload/${encodeURIComponent(catalogId)}`, {
+        method: 'DELETE',
+      });
+      if (res.ok) {
+        onToast(`Reverted ${catalogId} to dynamically generated protected PDF.`);
+        onRefresh();
+      }
+    } catch {
+      onToast('Unable to reach server to revert PDF.');
     }
   };
 

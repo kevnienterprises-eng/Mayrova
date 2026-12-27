@@ -23,6 +23,7 @@ import { downloadCatalogPdf } from '../utils/pdfGenerator';
 interface FlipbookPageProps {
   initialCatalogId: CatalogId;
   contact: ContactConfig;
+  categories?: ApparelCategory[];
   onNavigate: (route: AppRoute) => void;
   onToast: (message: string) => void;
 }
@@ -35,12 +36,13 @@ interface FlipPage {
 
 function buildPages(
   catalogId: CatalogId,
+  categories: ApparelCategory[],
   onNavigate: (route: AppRoute) => void,
 ): { title: string; subtitle: string; pages: FlipPage[] } {
   const isMaster = catalogId === 'master';
   const targetCategories: ApparelCategory[] = isMaster
-    ? CATEGORIES
-    : CATEGORIES.filter((c) => c.slug === catalogId);
+    ? categories
+    : categories.filter((c) => c.slug === catalogId);
   const title = isMaster
     ? 'Complete Master Apparel Catalog'
     : `${targetCategories[0]?.name ?? 'Apparel'} Catalog`;
@@ -293,6 +295,7 @@ function buildPages(
 export const FlipbookPage: React.FC<FlipbookPageProps> = ({
   initialCatalogId,
   contact,
+  categories = CATEGORIES,
   onNavigate,
   onToast,
 }) => {
@@ -309,8 +312,8 @@ export const FlipbookPage: React.FC<FlipbookPageProps> = ({
   }, [initialCatalogId]);
 
   const { title, pages } = useMemo(
-    () => buildPages(catalogId, onNavigate),
-    [catalogId, onNavigate],
+    () => buildPages(catalogId, categories, onNavigate),
+    [catalogId, categories, onNavigate],
   );
 
   // Pair pages into 2-page desktop spreads
@@ -404,7 +407,7 @@ export const FlipbookPage: React.FC<FlipbookPageProps> = ({
               className="h-9 cursor-pointer border border-black/25 bg-white px-3 text-xs font-medium text-black focus:border-black focus:outline-none"
             >
               <option value="master">Complete Master Catalog</option>
-              {CATEGORIES.map((c) => (
+              {categories.map((c) => (
                 <option key={c.slug} value={c.slug}>
                   {c.number} — {c.name}
                 </option>

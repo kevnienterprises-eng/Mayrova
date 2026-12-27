@@ -9,27 +9,37 @@ import {
   CORE_SERVICES,
   getTotalProductCount,
 } from '../data/catalogData';
-import { AppRoute, ContactConfig } from '../types/catalog';
+import { ApparelCategory, AppRoute, CatalogProduct, ContactConfig } from '../types/catalog';
 import { downloadCatalogPdf } from '../utils/pdfGenerator';
 
 interface HomePageProps {
   contact: ContactConfig;
+  categories?: ApparelCategory[];
+  products?: CatalogProduct[];
   onNavigate: (route: AppRoute) => void;
   onToast: (message: string) => void;
 }
 
-export const HomePage: React.FC<HomePageProps> = ({ contact, onNavigate, onToast }) => {
+export const HomePage: React.FC<HomePageProps> = ({
+  contact,
+  categories = CATEGORIES,
+  products = ALL_PRODUCTS,
+  onNavigate,
+  onToast,
+}) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [downloadingMaster, setDownloadingMaster] = useState(false);
 
   const trimmed = searchQuery.trim().toLowerCase();
   const matchingProducts = trimmed
-    ? ALL_PRODUCTS.filter(
-        (p) =>
-          p.name.toLowerCase().includes(trimmed) ||
-          p.categoryName.toLowerCase().includes(trimmed) ||
-          p.shortDescription.toLowerCase().includes(trimmed),
-      ).slice(0, 8)
+    ? products
+        .filter(
+          (p) =>
+            p.name.toLowerCase().includes(trimmed) ||
+            p.categoryName.toLowerCase().includes(trimmed) ||
+            p.shortDescription.toLowerCase().includes(trimmed),
+        )
+        .slice(0, 8)
     : [];
 
   const handleDownloadMaster = async () => {
@@ -148,7 +158,7 @@ export const HomePage: React.FC<HomePageProps> = ({ contact, onNavigate, onToast
 
           {/* Right Selective-Color Editorial Showcase Mosaic (7 photos + Uniform Wear plate) */}
           <div className="grid grid-cols-2 gap-0.5 bg-black sm:grid-cols-4 lg:col-span-6">
-            {CATEGORIES.map((cat) => (
+            {categories.map((cat) => (
               <button
                 key={cat.slug}
                 type="button"
@@ -227,7 +237,7 @@ export const HomePage: React.FC<HomePageProps> = ({ contact, onNavigate, onToast
         </div>
 
         <div className="mt-12 grid gap-x-8 gap-y-14 sm:grid-cols-2 lg:grid-cols-4">
-          {CATEGORIES.map((cat) => (
+          {categories.map((cat) => (
             <article key={cat.slug} className="group flex flex-col">
               {cat.slug === 'uniform-wear' ? (
                 <>
@@ -480,7 +490,7 @@ export const HomePage: React.FC<HomePageProps> = ({ contact, onNavigate, onToast
             </div>
 
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:col-span-6">
-              {CATEGORIES.map((cat) => (
+              {categories.map((cat) => (
                 <button
                   key={cat.slug}
                   type="button"
@@ -504,7 +514,7 @@ export const HomePage: React.FC<HomePageProps> = ({ contact, onNavigate, onToast
                 <div className="font-mono text-[10px] text-neutral-600 tabular-nums">PDF 09</div>
                 <div className="mt-2 font-display text-sm font-bold uppercase">Master Book</div>
                 <div className="mt-4 text-[11px] font-medium text-neutral-700">
-                  {getTotalProductCount()} Items · All Divisions
+                  {products.length || getTotalProductCount()} Items · All Divisions
                 </div>
               </button>
             </div>

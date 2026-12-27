@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { CATEGORIES, DEFAULT_CONTACT_CONFIG } from '../src/data/catalogData';
+import { DEFAULT_STUDIO_CONFIG } from '../src/data/studioData';
 import type {
   AdminManagedSettings,
   AnalyticsEventType,
@@ -10,40 +11,9 @@ import type {
 } from '../src/types/admin';
 import { DEFAULT_TRADE_SETTINGS, DEFAULT_WATERMARK_SETTINGS } from '../src/types/admin';
 import type { CatalogId, CatalogProduct, InquiryRecord, InquiryStatus } from '../src/types/catalog';
-import type { SavedDesignRecord } from '../src/types/studio';
-
-const DATA_DIR = path.resolve(process.cwd(), 'server', 'data');
-export const CUSTOM_PDF_DIR = path.resolve(DATA_DIR, 'custom-pdfs');
-const STORE_PATH = path.resolve(DATA_DIR, 'mayrova-store.json');
-
-interface StoredAnalyticsEvent {
-  id: string;
-  type: AnalyticsEventType;
-  sessionId: string;
-  path: string;
-  label?: string;
-  meta?: string;
-  country: string;
-  timestamp: string;
-  epochMs: number;
-}
-
-interface StoredSession {
-  sessionId: string;
-  firstSeenMs: number;
-  lastSeenMs: number;
-  lastPath: string;
-  country: string;
-  inStudio: boolean;
-}
-
-interface PersistedStore {
-  events: StoredAnalyticsEvent[];
-  sessions: Record<string, StoredSession>;
-  inquiries: InquiryRecord[];
-  savedDesigns: SavedDesignRecord[];
-  settings: AdminManagedSettings;
-}
+import type { ProductAngleAsset, SavedDesignRecord, StudioConfigState } from '../src/types/studio';
+import { getDb, getStoragePaths } from './db';
+import { persistDataUrlIfNeeded } from './media';
 
 const VALID_EVENT_TYPES = new Set<AnalyticsEventType>([
   'pageview',
@@ -75,21 +45,6 @@ function createDefaultSettings(): AdminManagedSettings {
   };
 }
 
-function createEmptyStore(): PersistedStore {
-  return {
-    events: [],
-    sessions: {},
-    inquiries: [],
-    savedDesigns: [],
-    settings: createDefaultSettings(),
-  };
-}
-
-function ensureDirs() {
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-  if (!fs.existsSync(CUSTOM_PDF_DIR)) fs.mkdirSync(CUSTOM_PDF_DIR, { recursive: true });
-}
-
 function normalizeSettings(raw?: Partial<AdminManagedSettings>): AdminManagedSettings {
   const defaults = createDefaultSettings();
   if (!raw) return defaults;
@@ -114,47 +69,6 @@ function normalizeSettings(raw?: Partial<AdminManagedSettings>): AdminManagedSet
   };
 }
 
-let cachedStore: PersistedStore | null = null;
-
-function loadStore(): PersistedStore {
-  if (cachedStore) return cachedStore;
-  ensureDirs();
-  if (fs.existsSync(STORE_PATH)) {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(STORE_PATH, 'utf8')) as Partial<PersistedStore>;
-      cachedStore = {
-        events: Array.isArray(parsed.events) ? parsed.events.slice(-5000) : [],
-        sessions: parsed.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {},
-        inquiries: Array.isArray(parsed.inquiries) ? parsed.inquiries : [],
-        savedDesigns: Array.isArray(parsed.savedDesigns) ? parsed.savedDesigns : [],
-        settings: normalizeSettings(parsed.settings),
-      };
-      return cachedStore;
-    } catch {
-      cachedStore = createEmptyStore();
-      return cachedStore;
-    }
-  }
-  cachedStore = createEmptyStore();
-  return cachedStore;
-}
-
-function saveStore(store: PersistedStore) {
-  ensureDirs();
-  // Trim oversized event history and stale session map entries cleanly
-  if (store.events.length > 5000) {
-    store.events = store.events.slice(-5000);
-  }
-  const sessionEntries = Object.entries(store.sessions);
-  if (sessionEntries.length > 2000) {
-    sessionEntries.sort((a, b) => b[1].lastSeenMs - a[1].lastSeenMs);
-    store.sessions = Object.fromEntries(sessionEntries.slice(0, 2000));
-  }
-  const tmpPath = `${STORE_PATH}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), 'utf8');
-  fs.renameSync(tmpPath, STORE_PATH);
-}
-
 function cleanText(raw: unknown, maxLen = 160): string {
   if (typeof raw !== 'string') return '';
   return raw.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, maxLen);
@@ -173,8 +87,183 @@ function resolveSafeDataUrl(raw: unknown, maxBytes = 1_500_000): string | undefi
   return trimmed;
 }
 
+function sanitizePanels(raw: unknown): SavedDesignRecord['panels'] {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const src = raw as Record<string, unknown>;
+  const keys = ['body', 'sleeves', 'collar', 'cuffs', 'waistband', 'sidePanels', 'piping', 'stitching'] as const;
+  const out: Record<string, string> = {};
+  let hasAny = false;
+  for (const k of keys) {
+    const val = src[k];
+    if (typeof val === 'string' && /^#[0-9A-Fa-f]{6}$/.test(val)) {
+      out[k] = val;
+      hasAny = true;
+    }
+  }
+  return hasAny ? (out as SavedDesignRecord['panels']) : undefined;
+}
+
 export function getPublicSettings(): AdminManagedSettings {
-  return loadStore().settings;
+  const db = getDb();
+  const row = db.prepare('SELECT value_json FROM settings WHERE key = ?').get('admin_settings') as
+    | { value_json: string }
+    | undefined;
+  if (!row) return createDefaultSettings();
+  try {
+    return normalizeSettings(JSON.parse(row.value_json) as Partial<AdminManagedSettings>);
+  } catch {
+    return createDefaultSettings();
+  }
+}
+
+function saveSettingsRow(settings: AdminManagedSettings): void {
+  const db = getDb();
+  db.prepare(`
+    INSERT INTO settings (key, value_json, updated_at_ms)
+    VALUES (?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at_ms = excluded.updated_at_ms
+  `).run('admin_settings', JSON.stringify(settings), Date.now());
+}
+
+export function getAdminCredentialHash(): string | null {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT value_json FROM settings WHERE key = ?')
+    .get('admin_bootstrap_credential') as { value_json: string } | undefined;
+  if (!row) return null;
+  try {
+    const parsed = JSON.parse(row.value_json) as { hash?: string };
+    return typeof parsed.hash === 'string' && parsed.hash.includes(':') ? parsed.hash : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setAdminCredentialHash(hash: string): boolean {
+  const db = getDb();
+  const res = db
+    .prepare('INSERT OR IGNORE INTO settings (key, value_json, updated_at_ms) VALUES (?, ?, ?)')
+    .run('admin_bootstrap_credential', JSON.stringify({ hash }), Date.now());
+  return res.changes > 0;
+}
+
+// Persistent Studio Config (360° sequences, angle photos, GLB models, fabrics, colors, artworks, GSM presets)
+export function getStudioConfig(): StudioConfigState {
+  const db = getDb();
+  const row = db.prepare('SELECT value_json FROM settings WHERE key = ?').get('studio_config') as
+    | { value_json: string }
+    | undefined;
+  if (!row) return DEFAULT_STUDIO_CONFIG;
+  try {
+    const parsed = JSON.parse(row.value_json) as Partial<StudioConfigState>;
+    return {
+      fabrics: Array.isArray(parsed.fabrics) && parsed.fabrics.length ? parsed.fabrics : DEFAULT_STUDIO_CONFIG.fabrics,
+      colors: Array.isArray(parsed.colors) && parsed.colors.length ? parsed.colors : DEFAULT_STUDIO_CONFIG.colors,
+      products: Array.isArray(parsed.products) && parsed.products.length ? parsed.products : DEFAULT_STUDIO_CONFIG.products,
+      brandingMethods:
+        Array.isArray(parsed.brandingMethods) && parsed.brandingMethods.length
+          ? parsed.brandingMethods
+          : DEFAULT_STUDIO_CONFIG.brandingMethods,
+      productAssets:
+        parsed.productAssets && typeof parsed.productAssets === 'object' ? parsed.productAssets : {},
+      customArtworks: Array.isArray(parsed.customArtworks) ? parsed.customArtworks : [],
+      gsmPresets: Array.isArray(parsed.gsmPresets) ? parsed.gsmPresets : undefined,
+    };
+  } catch {
+    return DEFAULT_STUDIO_CONFIG;
+  }
+}
+
+export function saveStudioConfigToDb(raw: Partial<StudioConfigState>): StudioConfigState {
+  const current = getStudioConfig();
+  const merged: StudioConfigState = {
+    fabrics: Array.isArray(raw.fabrics) && raw.fabrics.length ? raw.fabrics : current.fabrics,
+    colors: Array.isArray(raw.colors) && raw.colors.length ? raw.colors : current.colors,
+    products: Array.isArray(raw.products) && raw.products.length ? raw.products : current.products,
+    brandingMethods:
+      Array.isArray(raw.brandingMethods) && raw.brandingMethods.length
+        ? raw.brandingMethods
+        : current.brandingMethods,
+    productAssets:
+      raw.productAssets && typeof raw.productAssets === 'object' ? raw.productAssets : current.productAssets,
+    customArtworks: Array.isArray(raw.customArtworks) ? raw.customArtworks : current.customArtworks ?? [],
+    gsmPresets: Array.isArray(raw.gsmPresets) ? raw.gsmPresets : current.gsmPresets,
+  };
+
+  // Extract any embedded data: URLs onto persistent VPS disk so SQLite stays lean and fast
+  const normalizedAssets: Record<string, ProductAngleAsset> = {};
+  for (const [productId, asset] of Object.entries(merged.productAssets)) {
+    if (!asset || typeof asset !== 'object') continue;
+    const seq: string[] = [];
+    for (let i = 0; i < (Array.isArray(asset.sequenceFrames) ? asset.sequenceFrames.length : 0); i++) {
+      const saved = persistDataUrlIfNeeded(
+        asset.sequenceFrames[i],
+        '360',
+        `${productId}-frame-${String(i + 1).padStart(2, '0')}`,
+        productId,
+        `frame-${i + 1}`,
+      );
+      if (saved) seq.push(saved);
+    }
+
+    const angleFields = [
+      'frontImageUrl',
+      'front45LeftUrl',
+      'leftImageUrl',
+      'rearLeftUrl',
+      'backImageUrl',
+      'rearRightUrl',
+      'rightImageUrl',
+      'front45RightUrl',
+    ] as const;
+
+    const copy: ProductAngleAsset = {
+      ...asset,
+      productId,
+      sequenceFrames: seq,
+      updatedAt: asset.updatedAt || new Date().toLocaleString(),
+    };
+
+    for (const f of angleFields) {
+      if (asset[f]) {
+        copy[f] = persistDataUrlIfNeeded(asset[f], 'angles', `${productId}-${f}`, productId, f);
+      }
+    }
+    if (asset.model3dUrl) {
+      copy.model3dUrl = persistDataUrlIfNeeded(
+        asset.model3dUrl,
+        'models',
+        asset.model3dName || `${productId}.glb`,
+        productId,
+        'model3d',
+      );
+    }
+    normalizedAssets[productId] = copy;
+  }
+  merged.productAssets = normalizedAssets;
+
+  merged.fabrics = merged.fabrics.map((fab) => ({
+    ...fab,
+    textureImageDataUrl: fab.textureImageDataUrl
+      ? persistDataUrlIfNeeded(fab.textureImageDataUrl, 'textures', `texture-${fab.id}`, fab.id, 'texture')
+      : undefined,
+  }));
+
+  merged.customArtworks = (merged.customArtworks ?? []).map((art) => ({
+    ...art,
+    svgDataUrl:
+      persistDataUrlIfNeeded(art.svgDataUrl, 'artwork', `artwork-${art.id}`, undefined, 'stock-artwork') ||
+      art.svgDataUrl,
+  }));
+
+  const db = getDb();
+  db.prepare(`
+    INSERT INTO settings (key, value_json, updated_at_ms)
+    VALUES (?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at_ms = excluded.updated_at_ms
+  `).run('studio_config', JSON.stringify(merged), Date.now());
+
+  return merged;
 }
 
 export function recordAnalyticsEvent(input: {
@@ -185,53 +274,66 @@ export function recordAnalyticsEvent(input: {
   meta?: unknown;
   country?: unknown;
   inStudio?: unknown;
-}) {
+}): boolean {
   const type = String(input.type ?? '') as AnalyticsEventType;
   if (!VALID_EVENT_TYPES.has(type)) return false;
 
-  const store = loadStore();
+  const db = getDb();
   const now = Date.now();
   const sessionId = cleanText(input.sessionId, 64) || `anon-${crypto.randomBytes(6).toString('hex')}`;
   const eventPath = cleanText(input.path, 140) || '/';
-  const label = cleanText(input.label, 120) || undefined;
-  const meta = cleanText(input.meta, 120) || undefined;
-  const country = cleanText(input.country, 64) || 'Unknown';
+  const label = cleanText(input.label, 120) || null;
+  const meta = cleanText(input.meta, 120) || null;
+  const incomingCountry = cleanText(input.country, 64) || 'Unknown';
   const inStudio =
     Boolean(input.inStudio) ||
     eventPath.startsWith('#/studio') ||
     eventPath.startsWith('/studio') ||
     type.startsWith('studio_');
 
-  const existing = store.sessions[sessionId];
-  store.sessions[sessionId] = {
-    sessionId,
-    firstSeenMs: existing?.firstSeenMs ?? now,
-    lastSeenMs: now,
-    lastPath: eventPath,
-    country: existing?.country && existing.country !== 'Unknown' ? existing.country : country,
-    inStudio: inStudio || (existing?.inStudio && now - existing.lastSeenMs < 120_000 ? true : false),
-  };
+  const existing = db
+    .prepare('SELECT first_seen_ms, last_seen_ms, country, in_studio FROM visitor_sessions WHERE session_id = ?')
+    .get(sessionId) as
+    | { first_seen_ms: number; last_seen_ms: number; country: string; in_studio: number }
+    | undefined;
+
+  const finalCountry =
+    existing?.country && existing.country !== 'Unknown' ? existing.country : incomingCountry;
+  const finalInStudio =
+    inStudio || (existing?.in_studio && now - existing.last_seen_ms < 120_000 ? true : false);
+
+  db.prepare(`
+    INSERT INTO visitor_sessions (session_id, first_seen_ms, last_seen_ms, last_path, country, in_studio)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(session_id) DO UPDATE SET
+      last_seen_ms = excluded.last_seen_ms,
+      last_path = excluded.last_path,
+      country = excluded.country,
+      in_studio = excluded.in_studio
+  `).run(sessionId, existing?.first_seen_ms ?? now, now, eventPath, finalCountry, finalInStudio ? 1 : 0);
 
   if (type !== 'heartbeat') {
-    store.events.push({
-      id: `evt-${now}-${crypto.randomBytes(3).toString('hex')}`,
+    db.prepare(`
+      INSERT INTO analytics_events (id, type, session_id, path, label, meta, country, timestamp, epoch_ms)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      `evt-${now}-${crypto.randomBytes(3).toString('hex')}`,
       type,
       sessionId,
-      path: eventPath,
+      eventPath,
       label,
       meta,
-      country: store.sessions[sessionId].country,
-      timestamp: new Date(now).toISOString(),
-      epochMs: now,
-    });
+      finalCountry,
+      new Date(now).toISOString(),
+      now,
+    );
   }
 
-  saveStore(store);
   return true;
 }
 
 export function addInquiryRecord(raw: Partial<InquiryRecord>): InquiryRecord {
-  const store = loadStore();
+  const db = getDb();
   const record: InquiryRecord = {
     id: cleanText(raw.id, 40) || `RFQ-${String(Date.now()).slice(-6)}`,
     submittedAt: cleanText(raw.submittedAt, 80) || new Date().toLocaleString(),
@@ -259,51 +361,59 @@ export function addInquiryRecord(raw: Partial<InquiryRecord>): InquiryRecord {
     brandingMethod: cleanText(raw.brandingMethod, 80) || undefined,
   };
 
-  store.inquiries = [record, ...store.inquiries.filter((i) => i.id !== record.id)].slice(0, 500);
-  saveStore(store);
+  db.prepare(`
+    INSERT INTO inquiries
+      (id, status, source, submitted_at, customer_name, company_name, email, whatsapp_number,
+       category, product_description, quantity, destination_country, design_ref_id, data_json, created_at_ms)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json, status = excluded.status
+  `).run(
+    record.id,
+    record.status,
+    record.source,
+    record.submittedAt,
+    record.customerName,
+    record.companyName,
+    record.email,
+    record.whatsappNumber ?? null,
+    record.category,
+    record.productDescription,
+    record.quantity,
+    record.destinationCountry,
+    record.designRefId ?? null,
+    JSON.stringify(record),
+    Date.now(),
+  );
+
   return record;
 }
 
 export function updateInquiryStatus(id: string, status: InquiryStatus): InquiryRecord | null {
   const allowed: InquiryStatus[] = ['New', 'In Review', 'Quoted', 'Contacted'];
   if (!allowed.includes(status)) return null;
-  const store = loadStore();
-  const target = store.inquiries.find((i) => i.id === id);
-  if (!target) return null;
-  target.status = status;
-  saveStore(store);
-  return target;
+  const db = getDb();
+  const row = db.prepare('SELECT data_json FROM inquiries WHERE id = ?').get(id) as
+    | { data_json: string }
+    | undefined;
+  if (!row) return null;
+  const rec = JSON.parse(row.data_json) as InquiryRecord;
+  rec.status = status;
+  db.prepare('UPDATE inquiries SET status = ?, data_json = ? WHERE id = ?').run(
+    status,
+    JSON.stringify(rec),
+    id,
+  );
+  return rec;
 }
 
 export function deleteInquiryRecord(id: string): boolean {
-  const store = loadStore();
-  const prevLen = store.inquiries.length;
-  store.inquiries = store.inquiries.filter((i) => i.id !== id);
-  if (store.inquiries.length !== prevLen) {
-    saveStore(store);
-    return true;
-  }
-  return false;
-}
-
-function sanitizePanels(raw: unknown): SavedDesignRecord['panels'] {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const src = raw as Record<string, unknown>;
-  const keys = ['body', 'sleeves', 'collar', 'cuffs', 'waistband', 'sidePanels', 'piping', 'stitching'] as const;
-  const out: Record<string, string> = {};
-  let hasAny = false;
-  for (const k of keys) {
-    const val = src[k];
-    if (typeof val === 'string' && /^#[0-9A-Fa-f]{6}$/.test(val)) {
-      out[k] = val;
-      hasAny = true;
-    }
-  }
-  return hasAny ? (out as SavedDesignRecord['panels']) : undefined;
+  const db = getDb();
+  const info = db.prepare('DELETE FROM inquiries WHERE id = ?').run(id);
+  return info.changes > 0;
 }
 
 export function addSavedDesignRecord(raw: Partial<SavedDesignRecord>): SavedDesignRecord {
-  const store = loadStore();
+  const db = getDb();
   const design: SavedDesignRecord = {
     referenceId: cleanText(raw.referenceId, 60) || `MYR-${Date.now()}`,
     savedAt: cleanText(raw.savedAt, 80) || new Date().toLocaleString(),
@@ -333,17 +443,27 @@ export function addSavedDesignRecord(raw: Partial<SavedDesignRecord>): SavedDesi
     previewDataUrl: resolveSafeDataUrl(raw.previewDataUrl, 1_500_000),
   };
 
-  store.savedDesigns = [
-    design,
-    ...store.savedDesigns.filter((d) => d.referenceId !== design.referenceId),
-  ].slice(0, 300);
-  saveStore(store);
+  db.prepare(`
+    INSERT INTO saved_designs
+      (reference_id, category_slug, product_name, fabric_name, body_color_name, body_color_hex, data_json, created_at_ms)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(reference_id) DO UPDATE SET data_json = excluded.data_json
+  `).run(
+    design.referenceId,
+    design.categorySlug,
+    design.productName,
+    design.fabricName,
+    design.bodyColorName,
+    design.bodyColorHex,
+    JSON.stringify(design),
+    Date.now(),
+  );
+
   return design;
 }
 
 export function updateAdminSettings(partial: Partial<AdminManagedSettings>): AdminManagedSettings {
-  const store = loadStore();
-  const next = store.settings;
+  const next = getPublicSettings();
 
   if (partial.contact) {
     next.contact = {
@@ -405,19 +525,21 @@ export function updateAdminSettings(partial: Partial<AdminManagedSettings>): Adm
       .filter(Boolean);
   }
 
-  store.settings = normalizeSettings(next);
-  saveStore(store);
-  return store.settings;
+  const normalized = normalizeSettings(next);
+  saveSettingsRow(normalized);
+  return normalized;
 }
 
 export function setCustomPdfMeta(catalogId: CatalogId, filename: string, buffer: Buffer): CustomPdfMeta {
-  ensureDirs();
+  const { pdfsDir } = getStoragePaths();
   const safeName = `${catalogId.replace(/[^a-z0-9-]/gi, '')}.pdf`;
-  const targetPath = path.resolve(CUSTOM_PDF_DIR, safeName);
-  if (!targetPath.startsWith(CUSTOM_PDF_DIR + path.sep)) {
+  const targetPath = path.resolve(pdfsDir, safeName);
+  if (!targetPath.startsWith(pdfsDir + path.sep)) {
     throw new Error('Invalid PDF destination.');
   }
-  fs.writeFileSync(targetPath, buffer);
+  const tmpPath = `${targetPath}.tmp`;
+  fs.writeFileSync(tmpPath, buffer, { mode: 0o640 });
+  fs.renameSync(tmpPath, targetPath);
 
   const meta: CustomPdfMeta = {
     catalogId,
@@ -425,19 +547,20 @@ export function setCustomPdfMeta(catalogId: CatalogId, filename: string, buffer:
     uploadedAt: new Date().toLocaleString(),
     sizeBytes: buffer.byteLength,
   };
-  const store = loadStore();
-  store.settings.customPdfs[catalogId] = meta;
-  saveStore(store);
+  const settings = getPublicSettings();
+  settings.customPdfs[catalogId] = meta;
+  saveSettingsRow(settings);
   return meta;
 }
 
 export function getCustomPdfBuffer(catalogId: CatalogId): { filename: string; buffer: Buffer } | null {
-  const store = loadStore();
-  const meta = store.settings.customPdfs[catalogId];
+  const { pdfsDir } = getStoragePaths();
+  const settings = getPublicSettings();
+  const meta = settings.customPdfs[catalogId];
   if (!meta) return null;
   const safeName = `${catalogId.replace(/[^a-z0-9-]/gi, '')}.pdf`;
-  const targetPath = path.resolve(CUSTOM_PDF_DIR, safeName);
-  if (!targetPath.startsWith(CUSTOM_PDF_DIR + path.sep) || !fs.existsSync(targetPath)) {
+  const targetPath = path.resolve(pdfsDir, safeName);
+  if (!targetPath.startsWith(pdfsDir + path.sep) || !fs.existsSync(targetPath)) {
     return null;
   }
   return {
@@ -447,63 +570,91 @@ export function getCustomPdfBuffer(catalogId: CatalogId): { filename: string; bu
 }
 
 export function removeCustomPdf(catalogId: CatalogId): boolean {
-  const store = loadStore();
+  const { pdfsDir } = getStoragePaths();
   const safeName = `${catalogId.replace(/[^a-z0-9-]/gi, '')}.pdf`;
-  const targetPath = path.resolve(CUSTOM_PDF_DIR, safeName);
-  if (targetPath.startsWith(CUSTOM_PDF_DIR + path.sep) && fs.existsSync(targetPath)) {
+  const targetPath = path.resolve(pdfsDir, safeName);
+  if (targetPath.startsWith(pdfsDir + path.sep) && fs.existsSync(targetPath)) {
     fs.unlinkSync(targetPath);
   }
-  const existed = Boolean(store.settings.customPdfs[catalogId]);
-  delete store.settings.customPdfs[catalogId];
-  saveStore(store);
+  const settings = getPublicSettings();
+  const existed = Boolean(settings.customPdfs[catalogId]);
+  delete settings.customPdfs[catalogId];
+  saveSettingsRow(settings);
   return existed;
 }
 
 export function getAnalyticsOverview(envAuthConfigured: boolean): AnalyticsOverviewResponse {
-  const store = loadStore();
+  const db = getDb();
   const now = Date.now();
   const dayMs = 24 * 60 * 60 * 1000;
-  const sessions = Object.values(store.sessions);
 
-  const dailyVisitors = sessions.filter((s) => now - s.lastSeenMs <= dayMs).length;
-  const weeklyVisitors = sessions.filter((s) => now - s.lastSeenMs <= 7 * dayMs).length;
-  const monthlyVisitors = sessions.filter((s) => now - s.lastSeenMs <= 30 * dayMs).length;
+  const sessions = db.prepare('SELECT * FROM visitor_sessions').all() as Array<{
+    session_id: string;
+    first_seen_ms: number;
+    last_seen_ms: number;
+    last_path: string;
+    country: string;
+    in_studio: number;
+  }>;
+  const events = db.prepare('SELECT * FROM analytics_events ORDER BY epoch_ms DESC LIMIT 5000').all() as Array<{
+    id: string;
+    type: AnalyticsEventType;
+    session_id: string;
+    path: string;
+    label: string | null;
+    meta: string | null;
+    country: string;
+    timestamp: string;
+    epoch_ms: number;
+  }>;
+  const inquiryRows = db
+    .prepare('SELECT data_json FROM inquiries ORDER BY created_at_ms DESC LIMIT 500')
+    .all() as Array<{ data_json: string }>;
+  const designRows = db
+    .prepare('SELECT data_json FROM saved_designs ORDER BY created_at_ms DESC LIMIT 300')
+    .all() as Array<{ data_json: string }>;
+
+  const inquiries = inquiryRows.map((r) => JSON.parse(r.data_json) as InquiryRecord);
+  const savedDesigns = designRows.map((r) => JSON.parse(r.data_json) as SavedDesignRecord);
+  const settings = getPublicSettings();
+
+  const dailyVisitors = sessions.filter((s) => now - s.last_seen_ms <= dayMs).length;
+  const weeklyVisitors = sessions.filter((s) => now - s.last_seen_ms <= 7 * dayMs).length;
+  const monthlyVisitors = sessions.filter((s) => now - s.last_seen_ms <= 30 * dayMs).length;
   const allTimeVisitors = sessions.length;
-  const activeLiveVisitors = sessions.filter((s) => now - s.lastSeenMs <= 120_000).length;
+  const activeLiveVisitors = sessions.filter((s) => now - s.last_seen_ms <= 120_000).length;
   const activeStudioSessions = sessions.filter(
-    (s) => s.inStudio && now - s.lastSeenMs <= 120_000,
+    (s) => Boolean(s.in_studio) && now - s.last_seen_ms <= 120_000,
   ).length;
 
   const avgSessionDurationSec =
     sessions.length > 0
       ? Math.round(
-          sessions.reduce((sum, s) => sum + Math.max(5, (s.lastSeenMs - s.firstSeenMs) / 1000), 0) /
+          sessions.reduce((sum, s) => sum + Math.max(5, (s.last_seen_ms - s.first_seen_ms) / 1000), 0) /
             sessions.length,
         )
       : 0;
 
-  const pageViews = store.events.filter((e) => e.type === 'pageview');
-  const whatsappClicks = store.events.filter((e) => e.type === 'click_whatsapp').length;
-  const alibabaClicks = store.events.filter((e) => e.type === 'click_alibaba').length;
-  const emailClicks = store.events.filter((e) => e.type === 'click_email').length;
-  const pdfDownloads = store.events.filter((e) => e.type === 'pdf_download');
-  const studioDesignsCreated = store.events.filter((e) => e.type === 'studio_design_created').length;
+  const pageViews = events.filter((e) => e.type === 'pageview');
+  const whatsappClicks = events.filter((e) => e.type === 'click_whatsapp').length;
+  const alibabaClicks = events.filter((e) => e.type === 'click_alibaba').length;
+  const emailClicks = events.filter((e) => e.type === 'click_email').length;
+  const pdfDownloads = events.filter((e) => e.type === 'pdf_download');
+  const studioDesignsCreated = events.filter((e) => e.type === 'studio_design_created').length;
 
   const denom = Math.max(1, pageViews.length);
   const toPct = (n: number) => (pageViews.length === 0 ? 0 : Number(((n / denom) * 100).toFixed(1)));
 
-  // 7-day traffic trend
   const trendMap = new Map<string, { visitors: Set<string>; pageViews: number }>();
   for (let i = 6; i >= 0; i -= 1) {
     const d = new Date(now - i * dayMs);
-    const key = d.toISOString().slice(5, 10);
-    trendMap.set(key, { visitors: new Set(), pageViews: 0 });
+    trendMap.set(d.toISOString().slice(5, 10), { visitors: new Set(), pageViews: 0 });
   }
-  store.events.forEach((ev) => {
-    const key = new Date(ev.epochMs).toISOString().slice(5, 10);
+  events.forEach((ev) => {
+    const key = new Date(ev.epoch_ms).toISOString().slice(5, 10);
     const bucket = trendMap.get(key);
     if (!bucket) return;
-    bucket.visitors.add(ev.sessionId);
+    bucket.visitors.add(ev.session_id);
     if (ev.type === 'pageview') bucket.pageViews += 1;
   });
   const trafficTrends = Array.from(trendMap.entries()).map(([date, b]) => ({
@@ -512,7 +663,6 @@ export function getAnalyticsOverview(envAuthConfigured: boolean): AnalyticsOverv
     pageViews: b.pageViews,
   }));
 
-  // Top visited pages
   const pageCount = new Map<string, number>();
   pageViews.forEach((ev) => {
     const key = ev.path || '#/';
@@ -523,17 +673,14 @@ export function getAnalyticsOverview(envAuthConfigured: boolean): AnalyticsOverv
     .slice(0, 8)
     .map(([page, views]) => ({ page, views }));
 
-  // Peak hours (0-23)
   const hourBuckets = Array.from({ length: 24 }, (_, h) => ({
     hour: `${String(h).padStart(2, '0')}:00`,
     activity: 0,
   }));
-  store.events.forEach((ev) => {
-    const h = new Date(ev.epochMs).getHours();
-    hourBuckets[h].activity += 1;
+  events.forEach((ev) => {
+    hourBuckets[new Date(ev.epoch_ms).getHours()].activity += 1;
   });
 
-  // Geo country breakdown
   const countryMap = new Map<string, number>();
   sessions.forEach((s) => {
     const c = s.country || 'Unknown';
@@ -548,7 +695,6 @@ export function getAnalyticsOverview(envAuthConfigured: boolean): AnalyticsOverv
       share: allTimeVisitors > 0 ? Math.round((visitors / allTimeVisitors) * 100) : 0,
     }));
 
-  // PDF downloads by catalog (all 8 categories + master)
   const dlMap = new Map<string, number>();
   pdfDownloads.forEach((ev) => {
     const id = ev.label || 'master';
@@ -567,12 +713,11 @@ export function getAnalyticsOverview(envAuthConfigured: boolean): AnalyticsOverv
     },
   ];
 
-  // Studio activity breakdowns (combining live events + saved designs)
   const prodCount = new Map<string, number>();
   const fabCount = new Map<string, number>();
   const colorMap = new Map<string, { name: string; hex: string; count: number }>();
 
-  store.savedDesigns.forEach((d) => {
+  savedDesigns.forEach((d) => {
     prodCount.set(d.productName, (prodCount.get(d.productName) ?? 0) + 1);
     fabCount.set(d.fabricName, (fabCount.get(d.fabricName) ?? 0) + 1);
     const ck = d.bodyColorName || d.bodyColorHex;
@@ -584,13 +729,14 @@ export function getAnalyticsOverview(envAuthConfigured: boolean): AnalyticsOverv
     });
   });
 
-  store.events.forEach((ev) => {
+  events.forEach((ev) => {
     if (ev.type === 'studio_product_select' && ev.label) {
       prodCount.set(ev.label, (prodCount.get(ev.label) ?? 0) + 1);
     } else if (ev.type === 'studio_fabric_select' && ev.label) {
       fabCount.set(ev.label, (fabCount.get(ev.label) ?? 0) + 1);
     } else if (ev.type === 'studio_color_select' && ev.label) {
-      const hex = /^#[0-9A-Fa-f]{6}$/.test(ev.meta ?? '') ? ev.meta! : '#141414';
+      const hexMatch = (ev.meta ?? '').match(/#[0-9A-Fa-f]{6}/);
+      const hex = hexMatch ? hexMatch[0] : '#141414';
       const prev = colorMap.get(ev.label);
       colorMap.set(ev.label, { name: ev.label, hex, count: (prev?.count ?? 0) + 1 });
     }
@@ -632,43 +778,38 @@ export function getAnalyticsOverview(envAuthConfigured: boolean): AnalyticsOverv
       whatsappCtr: toPct(whatsappClicks),
       alibabaCtr: toPct(alibabaClicks),
       emailCtr: toPct(emailClicks),
-      totalDesignsCreated: Math.max(studioDesignsCreated, store.savedDesigns.length),
+      totalDesignsCreated: Math.max(studioDesignsCreated, savedDesigns.length),
     },
     trafficTrends,
     topPages,
     peakHours: hourBuckets,
     geoBreakdown,
     pdfDownloadsByCatalog,
-    studioStats: {
-      topProducts,
-      topFabrics,
-      topColors,
-    },
-    recentEvents: store.events
-      .slice(-30)
-      .reverse()
-      .map((e) => ({
-        id: e.id,
-        type: e.type,
-        path: e.path,
-        label: e.label,
-        country: e.country,
-        timestamp: e.timestamp,
-      })),
-    inquiries: store.inquiries,
-    savedDesigns: store.savedDesigns,
-    settings: store.settings,
+    studioStats: { topProducts, topFabrics, topColors },
+    recentEvents: events.slice(0, 30).map((e) => ({
+      id: e.id,
+      type: e.type,
+      path: e.path,
+      label: e.label ?? undefined,
+      country: e.country,
+      timestamp: e.timestamp,
+    })),
+    inquiries,
+    savedDesigns,
+    settings,
   };
 }
 
 export function buildInquiriesCsv(): string {
-  const store = loadStore();
+  const db = getDb();
+  const rows = db
+    .prepare('SELECT data_json FROM inquiries ORDER BY created_at_ms DESC LIMIT 2000')
+    .all() as Array<{ data_json: string }>;
+  const inquiries = rows.map((r) => JSON.parse(r.data_json) as InquiryRecord);
+
   const escapeCsv = (raw: unknown): string => {
     let val = String(raw ?? '');
-    // Protect against spreadsheet formula injection
-    if (/^[=+\-@\t\r]/.test(val)) {
-      val = `'${val}`;
-    }
+    if (/^[=+\-@\t\r]/.test(val)) val = `'${val}`;
     return `"${val.replace(/"/g, '""')}"`;
   };
 
@@ -695,7 +836,7 @@ export function buildInquiriesCsv(): string {
     'Customization Notes',
   ];
 
-  const rows = store.inquiries.map((rec) =>
+  const csvRows = inquiries.map((rec) =>
     [
       rec.id,
       rec.status || 'New',
@@ -722,5 +863,5 @@ export function buildInquiriesCsv(): string {
       .join(','),
   );
 
-  return [headers.map(escapeCsv).join(','), ...rows].join('\r\n');
+  return [headers.map(escapeCsv).join(','), ...csvRows].join('\r\n');
 }

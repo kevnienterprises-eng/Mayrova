@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   Check,
@@ -16,10 +16,15 @@ import {
   X,
 } from 'lucide-react';
 import { GarmentMockupCanvas } from '../components/GarmentMockupCanvas';
-import { GarmentViewer3D } from '../components/GarmentViewer3D';
 import { OfficialContactBar } from '../components/OfficialContactBar';
-import { ProductViewer360 } from '../components/ProductViewer360';
 import { CATEGORIES, OFFICIAL_CONTACT } from '../data/catalogData';
+
+const LazyGarmentViewer3D = lazy(() =>
+  import('../components/GarmentViewer3D').then((m) => ({ default: m.GarmentViewer3D })),
+);
+const LazyProductViewer360 = lazy(() =>
+  import('../components/ProductViewer360').then((m) => ({ default: m.ProductViewer360 })),
+);
 import { LOGO_PLACEMENT_PRESETS } from '../data/studioData';
 import {
   DEFAULT_GSM_PRESETS,
@@ -61,7 +66,6 @@ import {
   saveDesignRecord,
   saveStudioQuote,
 } from '../utils/studioStorage';
-import { downloadSavedDesignTechPack, downloadTechPackPdf } from '../utils/techPackPdf';
 
 interface DesignStudioPageProps {
   studioConfig: StudioConfigState;
@@ -409,6 +413,7 @@ export const DesignStudioPage: React.FC<DesignStudioPageProps> = ({
   const handleDownloadTechPack = async () => {
     setGeneratingPdf(true);
     try {
+      const { downloadTechPackPdf } = await import('../utils/techPackPdf');
       await downloadTechPackPdf({
         referenceId,
         categoryName: activeCategory.name,
@@ -629,7 +634,11 @@ export const DesignStudioPage: React.FC<DesignStudioPageProps> = ({
                     </div>
                     <button
                       type="button"
-                      onClick={() => void downloadSavedDesignTechPack(d)}
+                      onClick={() => {
+                        void import('../utils/techPackPdf').then(({ downloadSavedDesignTechPack }) =>
+                          downloadSavedDesignTechPack(d),
+                        );
+                      }}
                       className="mt-2 inline-flex h-8 w-full cursor-pointer items-center justify-center gap-1 border border-black text-[10px] font-semibold uppercase hover:bg-black hover:text-white"
                     >
                       <FileText className="h-3 w-3" />
@@ -1361,35 +1370,51 @@ export const DesignStudioPage: React.FC<DesignStudioPageProps> = ({
               </div>
 
               {centerView === '3d' ? (
-                <GarmentViewer3D
-                  product={activeProduct}
-                  fabric={activeFabric}
-                  gsm={gsm}
-                  panels={panels}
-                  patternId={patternId}
-                  logo={logo}
-                  model3dUrl={linkedAsset?.model3dUrl}
-                  onFallbackTo2D={() => setCenterView('front')}
-                />
+                <Suspense
+                  fallback={
+                    <div className="flex aspect-[4/3] w-full items-center justify-center border border-[#E2E2E2] bg-[#F2F2F2] text-xs font-semibold tracking-[0.12em] text-[#555555] uppercase">
+                      Loading 3D Garment Viewer...
+                    </div>
+                  }
+                >
+                  <LazyGarmentViewer3D
+                    product={activeProduct}
+                    fabric={activeFabric}
+                    gsm={gsm}
+                    panels={panels}
+                    patternId={patternId}
+                    logo={logo}
+                    model3dUrl={linkedAsset?.model3dUrl}
+                    onFallbackTo2D={() => setCenterView('front')}
+                  />
+                </Suspense>
               ) : centerView === '360' ? (
-                <ProductViewer360
-                  productName={activeSubCategory.name}
-                  asset={linkedAsset}
-                  fallbackAlt={activeSubCategory.name}
-                  onOpenAssetManager={() => onNavigate({ view: 'admin', section: 'assets' })}
-                  renderStandardView={(a) => (
-                    <GarmentMockupCanvas
-                      product={activeProduct}
-                      fabric={activeFabric}
-                      bodyColorHex={bodyColorHex}
-                      accentColorHex={accentColorHex}
-                      panelColors={panels}
-                      patternId={patternId}
-                      angle={a}
-                      logo={logo}
-                    />
-                  )}
-                />
+                <Suspense
+                  fallback={
+                    <div className="flex aspect-[4/3] w-full items-center justify-center border border-[#E2E2E2] bg-[#F2F2F2] text-xs font-semibold tracking-[0.12em] text-[#555555] uppercase">
+                      Loading 360° Viewer...
+                    </div>
+                  }
+                >
+                  <LazyProductViewer360
+                    productName={activeSubCategory.name}
+                    asset={linkedAsset}
+                    fallbackAlt={activeSubCategory.name}
+                    onOpenAssetManager={() => onNavigate({ view: 'admin', section: 'assets' })}
+                    renderStandardView={(a) => (
+                      <GarmentMockupCanvas
+                        product={activeProduct}
+                        fabric={activeFabric}
+                        bodyColorHex={bodyColorHex}
+                        accentColorHex={accentColorHex}
+                        panelColors={panels}
+                        patternId={patternId}
+                        angle={a}
+                        logo={logo}
+                      />
+                    )}
+                  />
+                </Suspense>
               ) : (
                 <GarmentMockupCanvas
                   product={activeProduct}

@@ -6,5 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
-.wrangler/
+dist-server/
+storage/
 server/data/

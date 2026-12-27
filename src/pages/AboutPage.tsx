@@ -2,23 +2,29 @@ import React from 'react';
 import { ArrowRight } from 'lucide-react';
 import { OfficialContactBar } from '../components/OfficialContactBar';
 import { BRAND_LOGO_PATH, CATEGORIES, OFFICIAL_CONTACT, TARGET_CUSTOMERS } from '../data/catalogData';
-import { AppRoute, ContactConfig } from '../types/catalog';
+import { ApparelCategory, AppRoute, ContactConfig } from '../types/catalog';
 
 interface AboutPageProps {
   contact: ContactConfig;
+  categories?: ApparelCategory[];
   onNavigate: (route: AppRoute) => void;
 }
 
-export const AboutPage: React.FC<AboutPageProps> = ({ contact, onNavigate }) => {
+export const AboutPage: React.FC<AboutPageProps> = ({
+  contact,
+  categories = CATEGORIES,
+  onNavigate,
+}) => {
+  const totalItems = categories.reduce((sum, cat) => sum + cat.products.length, 0);
   const companyDetails = [
     ['Company Name', 'Mayrova Industries'],
     ['Business Type', 'Custom Apparel Manufacturer & Wholesale Supplier'],
     ['Location', 'Sialkot, Pakistan'],
     ['Business Model', 'B2B Custom Apparel Manufacturing, OEM, ODM, Private Label & Wholesale Supply'],
     ['WhatsApp Direct', OFFICIAL_CONTACT.whatsappDisplay],
-    ['Business Email', OFFICIAL_CONTACT.emailAddress],
-    ['Alibaba TrustPass', OFFICIAL_CONTACT.alibabaUrl],
-    ['Product Divisions', '7 Core Apparel Categories (73 Catalog Silhouettes)'],
+    ['Business Email', contact.emailAddress || OFFICIAL_CONTACT.emailAddress],
+    ['Alibaba TrustPass', contact.alibabaUrl || OFFICIAL_CONTACT.alibabaUrl],
+    ['Product Divisions', `${categories.length} Core Apparel Categories (${totalItems} Catalog Silhouettes)`],
   ];
 
   return (
@@ -125,9 +131,9 @@ export const AboutPage: React.FC<AboutPageProps> = ({ contact, onNavigate }) => 
 
       {/* Seven Divisions quick directory */}
       <section className="mx-auto max-w-[1440px] px-6 py-16 lg:px-10">
-        <h2 className="font-display text-2xl font-bold uppercase">Our Seven Divisions</h2>
+        <h2 className="font-display text-2xl font-bold uppercase">Our Product Divisions</h2>
         <div className="mt-8 divide-y divide-[#E2E2E2] border-y border-[#E2E2E2]">
-          {CATEGORIES.map((cat) => (
+          {categories.map((cat) => (
             <button
               key={cat.slug}
               type="button"

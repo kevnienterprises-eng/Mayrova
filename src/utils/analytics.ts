@@ -64,6 +64,8 @@ export function trackEvent(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
       keepalive: true,
+    }).catch(() => {
+      // non-blocking analytics
     });
   } catch {
     // non-blocking analytics
@@ -77,6 +79,8 @@ export function syncSavedDesignToServer(design: SavedDesignRecord) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(design),
       keepalive: true,
+    }).catch(() => {
+      // non-blocking sync
     });
   } catch {
     // non-blocking sync
@@ -90,6 +94,8 @@ export function syncInquiryToServer(payload: Record<string, unknown>) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
       keepalive: true,
+    }).catch(() => {
+      // non-blocking sync
     });
   } catch {
     // non-blocking sync

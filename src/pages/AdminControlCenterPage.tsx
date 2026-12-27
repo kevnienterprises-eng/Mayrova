@@ -19,7 +19,12 @@ import { ALL_PRODUCTS, BRAND_LOGO_PATH } from '../data/catalogData';
 import { AdminManagedSettings, AnalyticsOverviewResponse } from '../types/admin';
 import { ContactConfig } from '../types/catalog';
 import { GarmentAngle, ProductAngleAsset, StudioConfigState, Viewer360Calibration } from '../types/studio';
-import { readValidatedImageFile } from '../utils/studioStorage';
+import {
+  adminFetch,
+  saveStudioConfigToServer,
+  setAdminSessionToken,
+  uploadAdminMedia,
+} from '../utils/adminApi';
 
 interface AdminControlCenterPageProps {
   studioConfig: StudioConfigState;
@@ -78,7 +83,10 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
+  const [setupRequired, setSetupRequired] = useState(false);
+  const [misconfigured, setMisconfigured] = useState(false);
   const [accessKey, setAccessKey] = useState('');
+  const [setupConfirm, setSetupConfirm] = useState('');
   const [loginError, setLoginError] = useState<string | null>(null);
 
   // 8-angle & calibration state
@@ -88,8 +96,18 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
     if (!quiet) setLoading(true);
     else setRefreshing(true);
     try {
-      const res = await fetch('/api/admin/overview');
+      const res = await adminFetch('/api/admin/overview');
+      if (res.status === 503) {
+        const err = await res.json().catch(() => ({}));
+        setMisconfigured(Boolean(err.misconfigured));
+        setAuthRequired(true);
+        setOverview(null);
+        return;
+      }
       if (res.status === 401) {
+        const err = await res.json().catch(() => ({}));
+        setMisconfigured(false);
+        setSetupRequired(Boolean(err.setupRequired));
         setAuthRequired(true);
         setOverview(null);
         return;
@@ -97,6 +115,8 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
       if (!res.ok) throw new Error('Failed to load overview');
       const json = (await res.json()) as AnalyticsOverviewResponse;
       setAuthRequired(false);
+      setSetupRequired(false);
+      setMisconfigured(false);
       setOverview(json);
     } catch {
       if (!quiet) onToast('Unable to load admin analytics from server.');
@@ -122,42 +142,102 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
-    const res = await fetch('/api/admin/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ accessKey }),
-    });
-    if (!res.ok) {
-      setLoginError('Invalid admin access key.');
+    try {
+      const res = await adminFetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accessKey }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setLoginError(json.error || 'Invalid admin credentials.');
+        return;
+      }
+      if (typeof json.token === 'string') setAdminSessionToken(json.token);
+      setAccessKey('');
+      setAuthRequired(false);
+      setSetupRequired(false);
+      void fetchOverview(false);
+    } catch {
+      setLoginError('Unable to reach server. Please try again.');
+    }
+  };
+
+  const handleBootstrap = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError(null);
+    if (accessKey.trim().length < 12) {
+      setLoginError('Choose a password of at least 12 characters.');
       return;
     }
-    setAccessKey('');
-    setAuthRequired(false);
-    void fetchOverview(false);
+    if (accessKey !== setupConfirm) {
+      setLoginError('Passwords do not match.');
+      return;
+    }
+    try {
+      const res = await adminFetch('/api/admin/bootstrap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: accessKey }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setLoginError(json.error || 'Unable to complete initial admin setup.');
+        return;
+      }
+      if (typeof json.token === 'string') setAdminSessionToken(json.token);
+      setAccessKey('');
+      setSetupConfirm('');
+      setAuthRequired(false);
+      setSetupRequired(false);
+      onToast('Admin password saved securely.');
+      void fetchOverview(false);
+    } catch {
+      setLoginError('Unable to reach server. Please try again.');
+    }
   };
 
   const handleLogout = async () => {
-    await fetch('/api/admin/logout', { method: 'POST' });
+    try {
+      await adminFetch('/api/admin/logout', { method: 'POST' });
+    } catch {
+      // clear local session token even if request fails
+    }
+    setAdminSessionToken(null);
     void fetchOverview(false);
   };
 
   const handleSaveSettings = async (partial: Partial<AdminManagedSettings>) => {
-    const res = await fetch('/api/admin/settings', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(partial),
-    });
-    if (!res.ok) {
-      onToast('Could not save settings.');
-      return;
+    try {
+      const res = await adminFetch('/api/admin/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(partial),
+      });
+      if (!res.ok) {
+        onToast('Could not save settings.');
+        return;
+      }
+      const json = await res.json();
+      if (partial.contact && json.settings?.contact) {
+        onSyncPublicContact(json.settings.contact);
+      }
+      onPublicSettingsChanged();
+      void fetchOverview(true);
+    } catch {
+      onToast('Unable to reach server to save settings.');
     }
-    const json = await res.json();
-    if (partial.contact && json.settings?.contact) {
-      onSyncPublicContact(json.settings.contact);
-    }
-    onPublicSettingsChanged();
-    void fetchOverview(true);
   };
+
+  const persistStudioConfig = useCallback(
+    (next: StudioConfigState) => {
+      onUpdateStudioConfig(next);
+      void saveStudioConfigToServer(next).catch((err) => {
+        onToast(err instanceof Error ? err.message : 'Saved locally; VPS sync failed.');
+      });
+    },
+    [onUpdateStudioConfig, onToast],
+  );
 
   const activeAsset: ProductAngleAsset = studioConfig.productAssets[assetSkuId] ?? {
     productId: assetSkuId,
@@ -180,27 +260,33 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
     e.target.value = '';
     if (!file) return;
     try {
-      const res = await readValidatedImageFile(file, false);
-      onUpdateStudioConfig({
+      const asset = await uploadAdminMedia({
+        file,
+        category: 'angles',
+        productId: assetSkuId,
+        slot: key,
+      });
+      const next: StudioConfigState = {
         ...studioConfig,
         productAssets: {
           ...studioConfig.productAssets,
           [assetSkuId]: {
             ...activeAsset,
             productId: assetSkuId,
-            [key]: res.dataUrl,
+            [key]: asset.url,
             updatedAt: new Date().toLocaleString(),
           },
         },
-      });
-      onToast('Angle image assigned.');
+      };
+      persistStudioConfig(next);
+      onToast('Angle image saved to persistent VPS storage.');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Invalid image file.');
     }
   };
 
   const updateCalibration = (patch: Partial<Viewer360Calibration>) => {
-    onUpdateStudioConfig({
+    persistStudioConfig({
       ...studioConfig,
       productAssets: {
         ...studioConfig.productAssets,
@@ -217,7 +303,7 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
   if (authRequired) {
     return (
       <div className="mx-auto flex min-h-[70vh] max-w-md items-center px-6 py-16">
-        <form onSubmit={handleLogin} className="w-full border border-black bg-white p-8">
+        <div className="w-full border border-black bg-white p-8">
           <div className="flex items-center gap-3 border-b border-[#E2E2E2] pb-4">
             <Lock className="h-5 w-5 text-black" />
             <div>
@@ -229,25 +315,76 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
               </h1>
             </div>
           </div>
-          <label className="mt-6 block space-y-1.5 text-xs">
-            <span className="font-semibold uppercase">Admin Access Key</span>
-            <input
-              type="password"
-              required
-              value={accessKey}
-              onChange={(e) => setAccessKey(e.target.value)}
-              placeholder="Enter server-configured key"
-              className="h-11 w-full border border-black/30 px-3 text-sm focus:border-black focus:outline-none"
-            />
-          </label>
-          {loginError && <p className="mt-2 text-xs text-red-700">{loginError}</p>}
-          <button
-            type="submit"
-            className="mt-5 h-11 w-full cursor-pointer bg-black text-xs font-semibold tracking-[0.14em] text-white uppercase hover:bg-[#333333]"
-          >
-            Sign In to Dashboard
-          </button>
-        </form>
+
+          {misconfigured ? (
+            <div className="mt-6 space-y-3 text-xs leading-relaxed text-[#333333]">
+              <p className="font-semibold text-black">
+                Admin access is locked (production secret missing).
+              </p>
+              <p>
+                Set <code className="bg-[#F2F2F2] px-1.5 py-0.5 font-mono">ADMIN_ACCESS_KEY</code> inside your server <code className="bg-[#F2F2F2] px-1.5 py-0.5 font-mono">.env</code> file and restart the Node.js process with PM2.
+              </p>
+            </div>
+          ) : setupRequired ? (
+            <form onSubmit={handleBootstrap} className="mt-6 space-y-4">
+              <p className="text-xs leading-relaxed text-[#555555]">
+                No admin password is configured yet for this development preview. Choose a password (12+ characters) to lock the back-office, or set <code className="bg-[#F2F2F2] px-1 font-mono">ADMIN_ACCESS_KEY</code> in <code className="bg-[#F2F2F2] px-1 font-mono">.env</code>.
+              </p>
+              <label className="block space-y-1.5 text-xs">
+                <span className="font-semibold uppercase">Create Admin Password</span>
+                <input
+                  type="password"
+                  required
+                  minLength={12}
+                  value={accessKey}
+                  onChange={(e) => setAccessKey(e.target.value)}
+                  placeholder="Minimum 12 characters"
+                  className="h-11 w-full border border-black/30 px-3 text-sm focus:border-black focus:outline-none"
+                />
+              </label>
+              <label className="block space-y-1.5 text-xs">
+                <span className="font-semibold uppercase">Confirm Password</span>
+                <input
+                  type="password"
+                  required
+                  minLength={12}
+                  value={setupConfirm}
+                  onChange={(e) => setSetupConfirm(e.target.value)}
+                  placeholder="Re-enter password"
+                  className="h-11 w-full border border-black/30 px-3 text-sm focus:border-black focus:outline-none"
+                />
+              </label>
+              {loginError && <p className="text-xs text-red-700">{loginError}</p>}
+              <button
+                type="submit"
+                className="h-11 w-full cursor-pointer bg-black text-xs font-semibold tracking-[0.14em] text-white uppercase hover:bg-[#333333]"
+              >
+                Save Password &amp; Sign In
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleLogin}>
+              <label className="mt-6 block space-y-1.5 text-xs">
+                <span className="font-semibold uppercase">Admin Access Key</span>
+                <input
+                  type="password"
+                  required
+                  value={accessKey}
+                  onChange={(e) => setAccessKey(e.target.value)}
+                  placeholder="Enter server-configured key"
+                  className="h-11 w-full border border-black/30 px-3 text-sm focus:border-black focus:outline-none"
+                />
+              </label>
+              {loginError && <p className="mt-2 text-xs text-red-700">{loginError}</p>}
+              <button
+                type="submit"
+                className="mt-5 h-11 w-full cursor-pointer bg-black text-xs font-semibold tracking-[0.14em] text-white uppercase hover:bg-[#333333]"
+              >
+                Sign In to Dashboard
+              </button>
+            </form>
+          )}
+        </div>
       </div>
     );
   }
@@ -272,16 +409,14 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
                 <div className="text-[10px] text-neutral-400">Mayrova Back-Office</div>
               </div>
             </div>
-            {overview?.envAuthConfigured && (
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="cursor-pointer text-neutral-400 hover:text-white"
-                aria-label="Sign out"
-              >
-                <LogOut className="h-4 w-4" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="cursor-pointer text-neutral-400 hover:text-white"
+              aria-label="Sign out"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
           </div>
 
           <nav className="flex gap-1 overflow-x-auto p-3 lg:flex-col" aria-label="Admin sections">
@@ -445,7 +580,7 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
                   <div className="border border-[#E2E2E2] bg-white">
                     <AdminManagerPage
                       studioConfig={studioConfig}
-                      onUpdateConfig={onUpdateStudioConfig}
+                      onUpdateConfig={persistStudioConfig}
                       onToast={onToast}
                     />
                   </div>
@@ -465,7 +600,7 @@ export const AdminControlCenterPage: React.FC<AdminControlCenterPageProps> = ({
                   <div className="border border-[#E2E2E2] bg-white">
                     <AdminManagerPage
                       studioConfig={studioConfig}
-                      onUpdateConfig={onUpdateStudioConfig}
+                      onUpdateConfig={persistStudioConfig}
                       onToast={onToast}
                     />
                   </div>

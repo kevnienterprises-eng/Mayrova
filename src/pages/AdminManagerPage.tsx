@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Download, Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Copy, Download, HardDrive, Plus, RefreshCw, RotateCcw, Shield, Trash2, Upload } from 'lucide-react';
 import { ALL_PRODUCTS, CATEGORIES } from '../data/catalogData';
 import { DEFAULT_STUDIO_CONFIG } from '../data/studioData';
 import { CategorySlug } from '../types/catalog';
@@ -12,7 +12,16 @@ import {
   StudioProductTemplate,
   StudioStockArtwork,
 } from '../types/studio';
-import { readValidatedImageFile } from '../utils/studioStorage';
+import {
+  adminFetch,
+  deleteAdminMedia,
+  importLegacyStudioConfigToServer,
+  listAdminMedia,
+  MediaAssetItem,
+  MediaCategory,
+  replaceAdminMedia,
+  uploadAdminMedia,
+} from '../utils/adminApi';
 
 interface AdminManagerPageProps {
   studioConfig: StudioConfigState;
@@ -20,7 +29,13 @@ interface AdminManagerPageProps {
   onToast: (message: string) => void;
 }
 
-type AdminTab = 'assets' | 'fabrics' | 'products' | 'colors' | 'artworks';
+type AdminTab = 'assets' | 'fabrics' | 'products' | 'colors' | 'artworks' | 'media';
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 export const AdminManagerPage: React.FC<AdminManagerPageProps> = ({
   studioConfig,
@@ -65,6 +80,36 @@ export const AdminManagerPage: React.FC<AdminManagerPageProps> = ({
   const [gsmLabel, setGsmLabel] = useState('');
   const [gsmValue, setGsmValue] = useState('220');
 
+  // VPS upload & migration state
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState('');
+  const [isMigrating, setIsMigrating] = useState(false);
+
+  // VPS media library tab state
+  const [mediaItems, setMediaItems] = useState<MediaAssetItem[]>([]);
+  const [mediaFilter, setMediaFilter] = useState<'all' | MediaCategory>('all');
+  const [mediaLoading, setMediaLoading] = useState(false);
+  const [mediaError, setMediaError] = useState('');
+
+  const loadMediaLibrary = async (filter: 'all' | MediaCategory = mediaFilter) => {
+    setMediaLoading(true);
+    setMediaError('');
+    try {
+      const items = await listAdminMedia(filter === 'all' ? undefined : filter);
+      setMediaItems(items);
+    } catch (err) {
+      setMediaError(err instanceof Error ? err.message : 'Unable to load VPS media library.');
+    } finally {
+      setMediaLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (tab === 'media') {
+      void loadMediaLibrary(mediaFilter);
+    }
+  }, [tab, mediaFilter]);
+
   const currentAsset: ProductAngleAsset = studioConfig.productAssets[selectedAssetTarget] ?? {
     productId: selectedAssetTarget,
     sequenceFrames: [],
@@ -81,11 +126,18 @@ export const AdminManagerPage: React.FC<AdminManagerPageProps> = ({
       onToast('Maximum 72 frames per product sequence.');
       return;
     }
+    setIsUploading(true);
     try {
       const urls: string[] = [];
-      for (const file of files) {
-        const res = await readValidatedImageFile(file, false);
-        urls.push(res.dataUrl);
+      for (let i = 0; i < files.length; i += 1) {
+        setUploadStatus(`Uploading frame ${i + 1} / ${files.length}...`);
+        const asset = await uploadAdminMedia({
+          file: files[i],
+          category: '360',
+          productId: selectedAssetTarget,
+          slot: `frame-${String(i + 1).padStart(2, '0')}`,
+        });
+        urls.push(asset.url);
       }
       const nextAsset: ProductAngleAsset = {
         ...currentAsset,
@@ -97,9 +149,12 @@ export const AdminManagerPage: React.FC<AdminManagerPageProps> = ({
         ...studioConfig,
         productAssets: { ...studioConfig.productAssets, [selectedAssetTarget]: nextAsset },
       });
-      onToast(`Uploaded ${urls.length}-frame 360° sequence.`);
+      onToast(`Uploaded ${urls.length}-frame 360° sequence to VPS storage.`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to upload frames.');
+    } finally {
+      setIsUploading(false);
+      setUploadStatus('');
     }
   };
 
@@ -110,21 +165,31 @@ export const AdminManagerPage: React.FC<AdminManagerPageProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    setIsUploading(true);
+    setUploadStatus(`Uploading ${angle.replace('ImageUrl', '')} angle...`);
     try {
-      const res = await readValidatedImageFile(file, false);
+      const asset = await uploadAdminMedia({
+        file,
+        category: 'angles',
+        productId: selectedAssetTarget,
+        slot: angle,
+      });
       const nextAsset: ProductAngleAsset = {
         ...currentAsset,
         productId: selectedAssetTarget,
-        [angle]: res.dataUrl,
+        [angle]: asset.url,
         updatedAt: new Date().toLocaleString(),
       };
       onUpdateConfig({
         ...studioConfig,
         productAssets: { ...studioConfig.productAssets, [selectedAssetTarget]: nextAsset },
       });
-      onToast('Angle photograph attached.');
+      onToast('Angle photograph saved to VPS storage.');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Invalid image file.');
+    } finally {
+      setIsUploading(false);
+      setUploadStatus('');
     }
   };
 
@@ -147,7 +212,7 @@ export const AdminManagerPage: React.FC<AdminManagerPageProps> = ({
     onToast(trimmed ? '3D GLB/GLTF model reference saved.' : '3D model reference cleared.');
   };
 
-  const handleUploadGlbFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUploadGlbFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -156,41 +221,57 @@ export const AdminManagerPage: React.FC<AdminManagerPageProps> = ({
       onToast('Unsupported 3D file. Please upload a .glb or .gltf asset.');
       return;
     }
-    if (file.size > 4 * 1024 * 1024) {
-      onToast('GLB exceeds 4 MB browser preview limit. Host on CDN and paste the HTTPS URL above.');
+    if (file.size > 25 * 1024 * 1024) {
+      onToast('3D model exceeds the 25 MB VPS upload limit.');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result !== 'string') return;
+    setIsUploading(true);
+    setUploadStatus(`Uploading 3D model "${file.name}"...`);
+    try {
+      const asset = await uploadAdminMedia({
+        file,
+        category: 'models',
+        productId: selectedAssetTarget,
+        slot: 'model3d',
+      });
       const nextAsset: ProductAngleAsset = {
         ...currentAsset,
         productId: selectedAssetTarget,
-        model3dUrl: reader.result,
-        model3dName: file.name,
+        model3dUrl: asset.url,
+        model3dName: asset.originalName,
         updatedAt: new Date().toLocaleString(),
       };
       onUpdateConfig({
         ...studioConfig,
         productAssets: { ...studioConfig.productAssets, [selectedAssetTarget]: nextAsset },
       });
-      onToast(`Uploaded 3D model "${file.name}".`);
-    };
-    reader.onerror = () => onToast('Failed to read 3D model file.');
-    reader.readAsDataURL(file);
+      setModelUrlInput(asset.url);
+      onToast(`Saved 3D model "${asset.originalName}" to VPS storage.`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to upload 3D model file.');
+    } finally {
+      setIsUploading(false);
+      setUploadStatus('');
+    }
   };
 
   const handleUploadCustomArtwork = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    setIsUploading(true);
+    setUploadStatus('Uploading custom artwork...');
     try {
-      const validated = await readValidatedImageFile(file, true);
+      const asset = await uploadAdminMedia({
+        file,
+        category: 'artwork',
+        slot: artCategory,
+      });
       const item: StudioStockArtwork = {
         id: `custom-art-${Date.now()}`,
-        name: artName.trim() || validated.name.replace(/\.[^.]+$/, ''),
+        name: artName.trim() || asset.originalName.replace(/\.[^.]+$/, ''),
         category: artCategory,
-        svgDataUrl: validated.dataUrl,
+        svgDataUrl: asset.url,
         isCustom: true,
       };
       onUpdateConfig({
@@ -198,9 +279,81 @@ export const AdminManagerPage: React.FC<AdminManagerPageProps> = ({
         customArtworks: [item, ...(studioConfig.customArtworks ?? [])],
       });
       setArtName('');
-      onToast(`Added stock artwork "${item.name}".`);
+      onToast(`Saved stock artwork "${item.name}" to VPS storage.`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Invalid artwork file.');
+    } finally {
+      setIsUploading(false);
+      setUploadStatus('');
+    }
+  };
+
+  const handleMigrateBrowserData = async () => {
+    setIsMigrating(true);
+    try {
+      const normalized = await importLegacyStudioConfigToServer(studioConfig);
+      onUpdateConfig(normalized);
+      onToast('Migrated studio configuration and browser assets to VPS storage.');
+      if (tab === 'media') {
+        void loadMediaLibrary(mediaFilter);
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to migrate browser data to VPS.');
+    } finally {
+      setIsMigrating(false);
+    }
+  };
+
+  const handleReplaceMediaItem = async (item: MediaAssetItem, e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setIsUploading(true);
+    setUploadStatus(`Replacing ${item.originalName}...`);
+    try {
+      await replaceAdminMedia(item.id, file);
+      onToast(`Replaced "${item.originalName}".`);
+      void loadMediaLibrary(mediaFilter);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to replace media file.');
+    } finally {
+      setIsUploading(false);
+      setUploadStatus('');
+    }
+  };
+
+  const handleDeleteMediaItem = async (item: MediaAssetItem) => {
+    try {
+      await deleteAdminMedia(item.id);
+      setMediaItems((prev) => prev.filter((x) => x.id !== item.id));
+      onToast(`Deleted "${item.originalName}" from VPS storage.`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to delete media file.');
+    }
+  };
+
+  const handleOpenPrivateMedia = async (item: MediaAssetItem) => {
+    try {
+      const res = await adminFetch(item.url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = item.originalName;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+    } catch {
+      onToast('Unable to download private reference file.');
+    }
+  };
+
+  const handleCopyMediaUrl = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      onToast(`Copied URL: ${url}`);
+    } catch {
+      onToast('Could not copy URL automatically.');
     }
   };
 
@@ -300,10 +453,14 @@ export const AdminManagerPage: React.FC<AdminManagerPageProps> = ({
       if (!Array.isArray(parsed.fabrics) || !Array.isArray(parsed.products)) {
         throw new Error('Invalid configuration format.');
       }
-      onUpdateConfig(parsed);
-      onToast('Imported studio configuration.');
-    } catch {
-      onToast('Could not import configuration JSON.');
+      setIsMigrating(true);
+      const normalized = await importLegacyStudioConfigToServer(parsed);
+      onUpdateConfig(normalized);
+      onToast('Imported studio configuration and persisted assets to VPS.');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not import configuration JSON.');
+    } finally {
+      setIsMigrating(false);
     }
   };
 
@@ -323,6 +480,15 @@ export const AdminManagerPage: React.FC<AdminManagerPageProps> = ({
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={handleMigrateBrowserData}
+              disabled={isMigrating}
+              className="inline-flex h-10 cursor-pointer items-center gap-1.5 bg-white px-4 text-xs font-semibold text-black uppercase hover:bg-neutral-200 disabled:opacity-60"
+            >
+              <HardDrive className="h-3.5 w-3.5" />
+              {isMigrating ? 'Migrating...' : 'Migrate to VPS'}
+            </button>
             <button
               type="button"
               onClick={handleExportJson}
@@ -352,6 +518,11 @@ export const AdminManagerPage: React.FC<AdminManagerPageProps> = ({
       </section>
 
       <section className="mx-auto max-w-[1440px] px-6 py-10 lg:px-10">
+        {isUploading && uploadStatus && (
+          <div className="mb-4 border border-black bg-[#F4F4F4] px-4 py-2.5 text-xs font-semibold uppercase">
+            {uploadStatus}
+          </div>
+        )}
         {/* Tabs */}
         <div className="flex flex-wrap gap-1 border-b border-black pb-3">
           {(
@@ -361,6 +532,7 @@ export const AdminManagerPage: React.FC<AdminManagerPageProps> = ({
               ['products', `Studio Products (${studioConfig.products.length})`],
               ['colors', `Color Palette (${studioConfig.colors.length})`],
               ['artworks', `Artworks & GSM (${(studioConfig.customArtworks ?? []).length})`],
+              ['media', 'VPS Media Library'],
             ] as [AdminTab, string][]
           ).map(([id, label]) => (
             <button
@@ -489,7 +661,7 @@ export const AdminManagerPage: React.FC<AdminManagerPageProps> = ({
                 </div>
                 <label className="mt-3 flex cursor-pointer items-center justify-center gap-2 border border-dashed border-black/35 bg-[#F8F8F8] px-4 py-3 text-[11px] font-semibold hover:border-black">
                   <Upload className="h-3.5 w-3.5" />
-                  Upload Local .GLB / .GLTF (Max 4 MB)
+                  Upload .GLB / .GLTF to VPS (Max 25 MB)
                   <input
                     type="file"
                     accept=".glb,.gltf,model/gltf-binary,model/gltf+json"
@@ -545,7 +717,7 @@ export const AdminManagerPage: React.FC<AdminManagerPageProps> = ({
                 </p>
               )}
               <p className="mt-6 border-t border-black/10 pt-4 text-[11px] text-[#555555]">
-                Local Storage Notice: Uploaded assets are stored in this browser for testing and preview. Use Export JSON to back up configuration changes.
+                Persistent VPS Storage: Uploaded 360° frames, angle photos, .GLB/.GLTF models, textures, and artworks are stored on the server disk under <code className="font-mono">DATA_DIR</code> and tracked in SQLite. Use <strong>Migrate to VPS</strong> to transfer any earlier browser-local assets, or <strong>Export JSON</strong> for configuration backups.
               </p>
             </div>
           </div>
@@ -595,9 +767,24 @@ export const AdminManagerPage: React.FC<AdminManagerPageProps> = ({
                   accept="image/png,image/jpeg,image/webp"
                   onChange={async (e) => {
                     const f = e.target.files?.[0];
+                    e.target.value = '';
                     if (!f) return;
-                    const res = await readValidatedImageFile(f, false);
-                    setFabTexture(res.dataUrl);
+                    setIsUploading(true);
+                    setUploadStatus('Uploading fabric texture...');
+                    try {
+                      const asset = await uploadAdminMedia({
+                        file: f,
+                        category: 'textures',
+                        slot: 'fabric-texture',
+                      });
+                      setFabTexture(asset.url);
+                      onToast(`Uploaded texture "${asset.originalName}".`);
+                    } catch (err) {
+                      onToast(err instanceof Error ? err.message : 'Invalid texture file.');
+                    } finally {
+                      setIsUploading(false);
+                      setUploadStatus('');
+                    }
                   }}
                   className="sr-only"
                 />
@@ -886,6 +1073,149 @@ export const AdminManagerPage: React.FC<AdminManagerPageProps> = ({
                 </div>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* VPS Media Library Manager */}
+        {tab === 'media' && (
+          <div className="mt-8 space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 border border-[#E2E2E2] bg-[#F8F8F8] p-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="text-xs font-bold uppercase" htmlFor="vps-media-filter">
+                  Filter Category
+                </label>
+                <select
+                  id="vps-media-filter"
+                  value={mediaFilter}
+                  onChange={(e) => setMediaFilter(e.target.value as 'all' | MediaCategory)}
+                  className="h-9 cursor-pointer border border-black/25 bg-white px-3 text-xs font-medium"
+                >
+                  <option value="all">All Categories</option>
+                  <option value="360">360° Sequences</option>
+                  <option value="angles">Angle Photos</option>
+                  <option value="models">3D Models (.GLB/.GLTF)</option>
+                  <option value="artwork">Custom Artworks</option>
+                  <option value="textures">Fabric Textures</option>
+                  <option value="references">Customer References (Private)</option>
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadMediaLibrary(mediaFilter)}
+                disabled={mediaLoading}
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 border border-black bg-white px-3.5 text-xs font-semibold uppercase hover:bg-black hover:text-white disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${mediaLoading ? 'animate-spin' : ''}`} />
+                Refresh
+              </button>
+            </div>
+
+            {mediaError && (
+              <div className="border border-red-300 bg-red-50 px-4 py-3 text-xs font-medium text-red-900">
+                {mediaError}
+              </div>
+            )}
+
+            {mediaLoading ? (
+              <p className="py-10 text-center text-xs text-[#666666] uppercase">
+                Loading VPS media assets...
+              </p>
+            ) : mediaItems.length === 0 ? (
+              <div className="border border-[#E2E2E2] bg-[#FAFAFA] p-10 text-center">
+                <p className="text-sm font-medium text-black">No files found in this category.</p>
+                <p className="mt-1 text-xs text-[#666666]">
+                  Upload 360° frames, product angles, 3D models, textures, or custom artworks from the tabs above.
+                </p>
+              </div>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {mediaItems.map((item) => {
+                  const isImage = item.mimeType.startsWith('image/');
+                  return (
+                    <div key={item.id} className="flex flex-col justify-between border border-[#E2E2E2] bg-white">
+                      <div>
+                        <div className="relative flex h-40 items-center justify-center overflow-hidden bg-[#F2F2F2]">
+                          {isImage && item.isPublic ? (
+                            <img
+                              src={item.url}
+                              alt={item.originalName}
+                              className="h-full w-full object-contain"
+                            />
+                          ) : (
+                            <div className="flex flex-col items-center gap-2 px-4 text-center">
+                              {!item.isPublic ? (
+                                <Shield className="h-7 w-7 text-black" strokeWidth={1.5} />
+                              ) : (
+                                <HardDrive className="h-7 w-7 text-[#444444]" strokeWidth={1.5} />
+                              )}
+                              <span className="font-mono text-[11px] font-semibold uppercase text-[#333333]">
+                                {item.isPublic ? item.mimeType : 'Private Upload'}
+                              </span>
+                            </div>
+                          )}
+                          <span className="absolute top-2 left-2 bg-black px-2 py-0.5 text-[10px] font-semibold text-white uppercase">
+                            {item.category}
+                          </span>
+                          {!item.isPublic && (
+                            <span className="absolute top-2 right-2 border border-black bg-white px-2 py-0.5 text-[10px] font-bold text-black uppercase">
+                              Admin Only
+                            </span>
+                          )}
+                        </div>
+                        <div className="space-y-1 p-4 text-xs">
+                          <div className="truncate font-bold text-black" title={item.originalName}>
+                            {item.originalName}
+                          </div>
+                          <div className="font-mono text-[11px] text-[#555555]">
+                            {formatBytes(item.sizeBytes)} · {item.createdAt}
+                          </div>
+                          {item.productId && (
+                            <div className="truncate text-[11px] text-[#444444]">
+                              Target: <span className="font-mono">{item.productId}</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 border-t border-[#E2E2E2] bg-[#FAFAFA] p-3">
+                        {item.isPublic ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyMediaUrl(item.url)}
+                            className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1 border border-black/25 bg-white px-2.5 text-[11px] font-semibold uppercase hover:border-black"
+                          >
+                            <Copy className="h-3 w-3" /> Copy URL
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenPrivateMedia(item)}
+                            className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1 border border-black/25 bg-white px-2.5 text-[11px] font-semibold uppercase hover:border-black"
+                          >
+                            <Download className="h-3 w-3" /> Download
+                          </button>
+                        )}
+                        <label className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1 border border-black/25 bg-white px-2.5 text-[11px] font-semibold uppercase hover:border-black">
+                          <Upload className="h-3 w-3" /> Replace
+                          <input
+                            type="file"
+                            onChange={(e) => void handleReplaceMediaItem(item, e)}
+                            className="sr-only"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteMediaItem(item)}
+                          className="inline-flex h-8 w-8 cursor-pointer items-center justify-center border border-black/25 bg-white hover:border-black hover:bg-black hover:text-white"
+                          aria-label={`Delete ${item.originalName}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </section>
